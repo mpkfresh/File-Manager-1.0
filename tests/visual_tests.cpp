@@ -95,6 +95,7 @@
 #include <QWidget>
 #include <QTreeWidget>
 #include <QUrl>
+#include <QUuid>
 
 #include <cmath>
 #include <iostream>
@@ -110,6 +111,30 @@ QString visualOutputPath(const QString& relativePath)
     const QString root = qEnvironmentVariable("FILE_MANAGER_VISUAL_OUTPUT_ROOT");
     return QDir(root.isEmpty() ? QDir(FILE_MANAGER_SOURCE_DIR).filePath("out") : root)
         .filePath(relativePath);
+}
+
+bool isVolatileBaselinePixel(int x, int y)
+{
+    return (x >= 285 && x < 525 && y >= 90 && y < 138)
+        || (x >= 440 && x < 1180 && y >= 140 && y < 205)
+        || (x >= 850 && x < 1135 && y >= 275 && y < 435)
+        || (x >= 20 && x < 285 && y >= 635 && y < 680)
+        || (x >= 130 && y >= 775);
+}
+
+bool savePathNeutralBaseline(const QImage& screenshot, const QString& path)
+{
+    if (screenshot.isNull() || !QDir().mkpath(QFileInfo(path).absolutePath()))
+        return false;
+    QImage publicBaseline = screenshot.copy();
+    const QColor neutral(16, 18, 22);
+    for (int y = 0; y < publicBaseline.height(); ++y) {
+        for (int x = 0; x < publicBaseline.width(); ++x) {
+            if (isVolatileBaselinePixel(x, y))
+                publicBaseline.setPixelColor(x, y, neutral);
+        }
+    }
+    return publicBaseline.save(path);
 }
 
 bool expect(bool condition, const char* message)
@@ -1017,13 +1042,378 @@ bool verifyTransferUi(bool capture)
     return passed;
 }
 
+static bool verifyPreviewBrandOnly()
+{
+    QTemporaryDir fixture;
+    bool passed = expect(fixture.isValid(), "The preview-brand fixture should open.");
+    if (!passed)
+        return false;
+    MainWindow window(fixture.path());
+    window.show();
+    auto* tabs = window.findChild<QTabBar*>("FolderTabBar");
+    auto* image = window.findChild<QLabel*>("PreviewImage");
+    auto* title = window.findChild<QLabel*>("Title");
+    auto* inspector = window.findChild<QAction*>("panel.inspector");
+    auto* newTab = window.findChild<QAction*>("tab.new");
+    passed &= expect(tabs && image && title && inspector && newTab,
+        "The preview-brand fixture should expose its tab, placeholder and actions.");
+    if (tabs && image && title && inspector && newTab) {
+        inspector->trigger();
+        const auto showsLogo = [image] {
+            return !image->pixmap().isNull()
+                && image->pixmap().toImage()
+                    == filemanager::ui::BrandIdentity::logo(
+                        QSize(220, 220), image->devicePixelRatioF()).toImage();
+        };
+        passed &= expect(title->text() == "Select a file" && showsLogo(),
+            "An unselected folder should show the File Manager logo and empty-preview title.");
+        image->clear();
+        title->setText("Synthetic prior preview");
+        newTab->trigger();
+        passed &= expect(tabs->count() == 2 && tabs->currentIndex() == 1
+                && title->text() == "Select a file" && showsLogo(),
+            "A new unselected tab should restore the logo after a prior preview image is cleared.");
+    }
+    window.close();
+    return passed;
+}
+
+bool verifyFilePaneEnterOpensCurrentFolder()
+{
+    QTemporaryDir fixture;
+    if (!expect(fixture.isValid()
+            && QDir(fixture.path()).mkdir("Alpha")
+            && QDir(fixture.path()).mkdir("Beta"),
+            "The keyboard folder fixture should be created."))
+        return false;
+
+    FilePane pane(fixture.path());
+    pane.resize(800, 560);
+    pane.show();
+    bool passed = true;
+    const auto findFolder = [&pane](const QString& name) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < 5000) {
+            QAbstractItemView* view = pane.view();
+            const QModelIndex root = view->rootIndex();
+            for (int row = 0; row < view->model()->rowCount(root); ++row) {
+                const QModelIndex index = view->model()->index(row, 0, root);
+                if (index.data().toString() == name)
+                    return index;
+            }
+            QApplication::processEvents(QEventLoop::AllEvents, 25);
+            QThread::msleep(1);
+        }
+        return QModelIndex{};
+    };
+    const auto pressKey = [&pane](Qt::Key key, Qt::KeyboardModifiers modifiers) {
+        QAbstractItemView* view = pane.view();
+        view->setFocus();
+        QKeyEvent press(QEvent::KeyPress, key, modifiers);
+        QApplication::sendEvent(view, &press);
+        QApplication::processEvents();
+    };
+
+    QModelIndex alpha = findFolder("Alpha");
+    passed &= expect(alpha.isValid(), "Details should show the Alpha folder.");
+    if (alpha.isValid()) {
+        pane.view()->setCurrentIndex(alpha);
+        pressKey(Qt::Key_Return, Qt::NoModifier);
+        passed &= expect(QDir::cleanPath(pane.currentPath())
+                == QDir::cleanPath(fixture.filePath("Alpha")),
+            "Enter on the current Details folder should open that folder.");
+    }
+
+    pane.navigate(fixture.path());
+    pane.setViewMode(FilePane::ViewMode::LargeIcons);
+    QModelIndex beta = findFolder("Beta");
+    passed &= expect(beta.isValid(), "Icons should show the Beta folder.");
+    if (beta.isValid()) {
+        pane.view()->setCurrentIndex(beta);
+        pressKey(Qt::Key_Enter, Qt::KeypadModifier);
+        passed &= expect(QDir::cleanPath(pane.currentPath())
+                == QDir::cleanPath(fixture.filePath("Beta")),
+            "Keypad Enter on the current icon folder should open that folder.");
+    }
+    pane.close();
+    return passed;
+}
+
+bool verifyInspectorSelectedWithoutCurrent()
+{
+    QTemporaryDir fixture;
+    bool passed = expect(fixture.isValid(), "The inspector fixture should open.");
+    if (!fixture.isValid())
+        return false;
+    const QString path = fixture.filePath("selected.txt");
+    QFile file(path);
+    passed &= expect(file.open(QIODevice::WriteOnly),
+        "The inspector fixture file should be created.");
+    if (!file.isOpen())
+        return false;
+    file.write("synthetic inspector selection\n");
+    file.close();
+    const QString otherPath = fixture.filePath("unselected.txt");
+    QFile otherFile(otherPath);
+    passed &= expect(otherFile.open(QIODevice::WriteOnly),
+        "The unselected inspector control file should be created.");
+    if (!otherFile.isOpen())
+        return false;
+    otherFile.write("synthetic unselected control\n");
+    otherFile.close();
+
+    MainWindow window(fixture.path());
+    window.show();
+    auto* pane = window.findChild<FilePane*>();
+    auto* title = window.findChild<QLabel*>("Title");
+    auto* details = window.findChild<QWidget*>("DetailsPane");
+    auto* inspector = window.findChild<QAction*>("panel.inspector");
+    passed &= expect(pane && title && details && inspector,
+        "The inspector fixture should expose its pane, title and action.");
+    if (!pane || !title || !details || !inspector)
+        return false;
+
+    QElapsedTimer loadWait;
+    loadWait.start();
+    while (pane->view()->model()->rowCount() < 2 && loadWait.elapsed() < 3000)
+        QApplication::processEvents(QEventLoop::AllEvents, 25);
+    QModelIndex index;
+    QModelIndex otherIndex;
+    for (int row = 0; row < pane->view()->model()->rowCount(); ++row) {
+        const QModelIndex candidate = pane->view()->model()->index(row, 0);
+        if (candidate.data(Qt::DisplayRole).toString() == "selected.txt")
+            index = candidate;
+        else if (candidate.data(Qt::DisplayRole).toString() == "unselected.txt")
+            otherIndex = candidate;
+    }
+    auto* selection = pane->view()->selectionModel();
+    passed &= expect(index.isValid() && otherIndex.isValid() && selection,
+        "Both inspector fixture rows should load.");
+    if (!index.isValid() || !otherIndex.isValid() || !selection)
+        return false;
+    selection->clear();
+    selection->setCurrentIndex(QModelIndex{}, QItemSelectionModel::NoUpdate);
+    selection->select(index,
+        QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QApplication::processEvents();
+    passed &= expect(pane->selectedPaths().contains(path)
+            && pane->selectedPath() == path,
+        "A selected file without a current index should resolve for preview.");
+    inspector->trigger();
+    QApplication::processEvents();
+    passed &= expect(details->isVisible() && title->text() != "Select a file",
+        "Opening Details after selection should show that file.");
+    selection->setCurrentIndex(otherIndex, QItemSelectionModel::NoUpdate);
+    QApplication::processEvents();
+    passed &= expect(selection->isSelected(index) && !selection->isSelected(otherIndex)
+            && pane->selectedPath() == path,
+        "An unselected current row must not replace the selected file for single-file actions.");
+    window.close();
+    return passed;
+}
+
+bool verifyRecoveryRetryShowsConflict(bool largeSource = false)
+{
+    QTemporaryDir fixture;
+    bool passed = expect(fixture.isValid(),
+        "The recovery Retry UI needs a disposable fixture.");
+    if (!fixture.isValid())
+        return false;
+    const QString sourcePath = fixture.filePath("same-name.txt");
+    const QString destinationDirectory = fixture.filePath("destination");
+    passed &= expect(QDir().mkpath(destinationDirectory),
+        "The recovery Retry destination should be created.");
+    QFile source(sourcePath);
+    passed &= expect(source.open(QIODevice::WriteOnly) && source.write("original") == 8,
+        "The recovery Retry source should contain synthetic bytes.");
+    source.close();
+    if (!passed)
+        return false;
+
+    filemanager::files::TransferQueue originalQueue;
+    QEventLoop originalDone;
+    bool originalFinished = false;
+    QObject::connect(&originalQueue, &filemanager::files::TransferQueue::jobFinished,
+        &originalDone, [&] { originalFinished = true; originalDone.quit(); });
+    originalQueue.enqueue({{sourcePath}, destinationDirectory,
+        filemanager::files::TransferOperation::Copy});
+    QTimer::singleShot(5000, &originalDone, &QEventLoop::quit);
+    originalDone.exec();
+    const auto originalHistory = originalQueue.history();
+    passed &= expect(originalFinished && originalHistory.size() == 1
+            && originalHistory.first().manifest.size() == 1,
+        "The recovery Retry baseline should copy exactly one file.");
+    if (!passed)
+        return false;
+    QString destinationPath = originalHistory.first().manifest.first().destinationPath;
+    QByteArray destinationBytes = [] (const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    }(destinationPath);
+    passed &= expect(destinationBytes == "original",
+        "The occupied destination should have known initial bytes.");
+    const QString journalPath = QDir(QStandardPaths::writableLocation(
+        QStandardPaths::AppLocalDataLocation)).filePath("operation-journal.dat");
+    passed &= expect(!QFileInfo::exists(journalPath),
+        "The uniquely named test app must not reuse an existing recovery journal.");
+    if (!passed)
+        return false;
+    auto interrupted = originalHistory.first();
+    interrupted.durableId = QStringLiteral("visual-retry-interrupted");
+    interrupted.state = filemanager::files::TransferJobState::Running;
+    if (largeSource) {
+        const QString largeSourcePath = fixture.filePath("many-files");
+        const QString occupiedFolder = QDir(destinationDirectory).filePath("many-files");
+        passed &= expect(QDir().mkpath(largeSourcePath) && QDir().mkpath(occupiedFolder),
+            "The large Retry fixture should have separate source and occupied folders.");
+        QElapsedTimer creationClock;
+        creationClock.start();
+        for (int i = 0; i < 40000 && passed; ++i) {
+            QFile item(QDir(largeSourcePath).filePath(QStringLiteral("item-%1.txt")
+                .arg(i, 5, 10, QLatin1Char('0'))));
+            passed &= item.open(QIODevice::WriteOnly) && item.write("x") == 1;
+        }
+        std::cerr << "Recovery Retry 40000-file fixture creation ms="
+                  << creationClock.elapsed() << '\n';
+        destinationPath = QDir(occupiedFolder).filePath("sentinel.txt");
+        QFile sentinel(destinationPath);
+        passed &= expect(sentinel.open(QIODevice::WriteOnly)
+                && sentinel.write("occupied") == 8,
+            "The large Retry destination should have a known occupied sentinel.");
+        sentinel.close();
+        if (!passed)
+            return false;
+        destinationBytes = "occupied";
+        interrupted.request.sources = {largeSourcePath};
+        interrupted.manifest.clear();
+        interrupted.completedBytes = 0;
+        interrupted.totalBytes = 0;
+    }
+    {
+        filemanager::files::OperationJournal journal;
+        journal.synchronize({interrupted});
+        QString error;
+        const bool saved = journal.flush(&error);
+        if (!saved)
+            std::cerr << "Recovery Retry fixture journal save: "
+                      << error.toStdString() << '\n';
+        passed &= expect(saved,
+            "The synthetic interrupted journal should be saved before app launch.");
+    }
+    if (!passed)
+        return false;
+
+    MainWindow window(fixture.path());
+    auto* queue = window.findChild<filemanager::files::TransferQueue*>();
+    passed &= expect(queue != nullptr,
+        "The recovery Retry window should expose its transfer queue.");
+    if (!queue)
+        return false;
+    bool sawRecovery = false;
+    bool sawConfirmation = false;
+    bool sawConflict = false;
+    bool finished = false;
+    bool cancelled = false;
+    QElapsedTimer retryClock;
+    QObject::connect(queue, &filemanager::files::TransferQueue::jobFinished,
+        &window, [&](quint64, bool wasCancelled, const QStringList&) {
+            cancelled = wasCancelled;
+            finished = true;
+        });
+    QEventLoop result;
+    QTimer watcher;
+    watcher.setInterval(30);
+    QObject::connect(&watcher, &QTimer::timeout, &window, [&] {
+        if (finished) {
+            result.quit();
+            return;
+        }
+        QWidget* modal = QApplication::activeModalWidget();
+        if (!modal)
+            return;
+        if (!sawRecovery && modal->windowTitle() == "Review interrupted file operations") {
+            sawRecovery = true;
+            for (QPushButton* button : modal->findChildren<QPushButton*>()) {
+                if (button->text() == QStringLiteral("Retry as new operation…")) {
+                    QTimer::singleShot(0, button, [button] { button->click(); });
+                    break;
+                }
+            }
+        } else if (sawRecovery && !sawConfirmation) {
+            if (auto* confirmation = qobject_cast<QMessageBox*>(modal);
+                    confirmation && confirmation->windowTitle() == "Retry interrupted operation") {
+                sawConfirmation = true;
+                QTimer::singleShot(0, confirmation, [confirmation] {
+                    confirmation->button(QMessageBox::Yes)->click();
+                });
+            }
+        } else if (sawConfirmation && !sawConflict
+                && modal->objectName() == "TransferConflictDialog") {
+            sawConflict = true;
+            if (largeSource)
+                std::cerr << "Recovery Retry 40000-file conflict ms="
+                          << retryClock.elapsed() << '\n';
+            for (QPushButton* button : modal->findChildren<QPushButton*>()) {
+                if (button->text() == "Cancel transfer") {
+                    QTimer::singleShot(0, button, [button] { button->click(); });
+                    break;
+                }
+            }
+        }
+    });
+    retryClock.start();
+    window.show();
+    watcher.start();
+    QTimer::singleShot(largeSource ? 90000 : 10000, &window, [&] {
+        if (finished)
+            return;
+        std::cerr << "Recovery Retry fixture timeout: recovery=" << sawRecovery
+                  << " confirmation=" << sawConfirmation << " conflict=" << sawConflict << '\n';
+        if (auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget()))
+            modal->reject();
+        const auto history = queue->history();
+        if (!history.isEmpty())
+            queue->cancel(history.last().id);
+        result.quit();
+    });
+    result.exec();
+    watcher.stop();
+    if (!finished) {
+        const auto history = queue->history();
+        if (!history.isEmpty())
+            queue->cancel(history.last().id);
+    }
+    passed &= expect(sawRecovery && sawConfirmation && sawConflict && finished && cancelled,
+        "Recovery Retry must show the occupied-destination conflict and honor Cancel.");
+    QFile destination(destinationPath);
+    passed &= expect(destination.open(QIODevice::ReadOnly)
+            && destination.readAll() == destinationBytes,
+        "Cancelling the Retry conflict must preserve the occupied destination bytes.");
+    const auto history = queue->history();
+    passed &= expect(history.size() == 1
+            && history.first().durableId != interrupted.durableId,
+        "Recovery Retry must create a distinct transfer record.");
+    window.close();
+    return passed;
+}
+
 int main(int argc, char* argv[])
 {
     std::cerr << "Visual phase: application startup" << std::endl;
     QApplication application(argc, argv);
     std::cerr << "Visual phase: QApplication ready" << std::endl;
     application.setOrganizationName("FileManagerTests");
-    application.setApplicationName("VisualTests");
+    const bool largeRecoveryRetryOnly = application.arguments().contains(
+        "--recovery-retry-large-only");
+    const bool recoveryRetryOnly = largeRecoveryRetryOnly
+        || application.arguments().contains("--recovery-retry-only");
+    if (recoveryRetryOnly) {
+        QStandardPaths::setTestModeEnabled(true);
+        application.setApplicationName(QStringLiteral("VisualRecoveryRetry-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
+    } else
+        application.setApplicationName("VisualTests");
     QTemporaryDir settingsStore;
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsStore.path());
@@ -1039,6 +1429,75 @@ int main(int argc, char* argv[])
     filemanager::ui::applyApplicationTheme(application);
     std::cerr << "Visual phase: theme applied" << std::endl;
     bool passed = expect(settingsStore.isValid(), "The isolated settings store should open.");
+    if (application.arguments().contains("--public-baseline-only")) {
+        // Keep this review-only capture independent of the media/tag test suite.
+        // The fixture is synthetic and the requested output must be a new file.
+        QStandardPaths::setTestModeEnabled(true);
+        const QString baselinePath = qEnvironmentVariable("FILE_MANAGER_VISUAL_BASELINE");
+        passed &= expect(!baselinePath.isEmpty() && !QFileInfo::exists(baselinePath),
+            "A fresh explicit public-baseline output path is required.");
+        QTemporaryDir fixture;
+        passed &= expect(fixture.isValid()
+                && QDir().mkpath(fixture.filePath("Projects/Nested/Deep"))
+                && QDir().mkpath(fixture.filePath("Empty")),
+            "The synthetic public-baseline directories must be created.");
+        const auto writeFixture = [&](const QString& name, const QByteArray& bytes) {
+            QFile file(fixture.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        passed &= expect(writeFixture("release-notes.txt", "File Manager visual fixture")
+                && writeFixture("cover.png", "fixture")
+                && writeFixture(QStringLiteral("ملف-日本語-😀.txt"), "unicode fixture"),
+            "The synthetic public-baseline files must be created.");
+        if (!passed)
+            return 1;
+        MainWindow window;
+        window.setFixedSize(1280, 800);
+        for (FilePane* pane : window.findChildren<FilePane*>())
+            pane->navigate(fixture.path());
+        window.show();
+        QEventLoop settle;
+        QTimer::singleShot(500, &settle, &QEventLoop::quit);
+        settle.exec();
+        if (auto* quickAccess = window.findChild<filemanager::ui::NavigationTree*>()) {
+            filemanager::settings::FavoriteGroups visualFavorites;
+            visualFavorites.groups.append({QStringLiteral("visual-favorites"),
+                QStringLiteral("Favorites"), {}});
+            const QVector<filemanager::files::StorageVolume> visualVolumes = {
+                {QStringLiteral("C:/"), QStringLiteral("C:/"), false,
+                    filemanager::files::StorageLocationKind::Fixed, 0, 0},
+                {QStringLiteral("D:/"), QStringLiteral("D:/"), false,
+                    filemanager::files::StorageLocationKind::Fixed, 0, 0},
+                {QStringLiteral("E:/"), QStringLiteral("E:/"), false,
+                    filemanager::files::StorageLocationKind::Fixed, 0, 0}};
+            quickAccess->rebuild({fixture.path()}, visualFavorites, visualVolumes);
+            quickAccess->scrollToTop();
+        }
+        for (FilePane* pane : window.findChildren<FilePane*>()) {
+            pane->clearSelection();
+            pane->view()->selectionModel()->setCurrentIndex({}, QItemSelectionModel::NoUpdate);
+            pane->view()->clearFocus();
+        }
+        window.setFocusPolicy(Qt::StrongFocus);
+        window.setFocus();
+        QApplication::processEvents();
+        const QImage screenshot = window.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+        passed &= expect(screenshot.size() == QSize(1280, 800)
+                && savePathNeutralBaseline(screenshot, baselinePath),
+            "The path-neutral public-baseline capture must save at reference size.");
+        window.close();
+        if (passed)
+            std::cout << "PUBLIC_BASELINE_CAPTURE_OK 1280x800\n";
+        return passed ? 0 : 1;
+    }
+    if (recoveryRetryOnly)
+        return passed && verifyRecoveryRetryShowsConflict(largeRecoveryRetryOnly) ? 0 : 1;
+    if (application.arguments().contains("--filepane-enter-only"))
+        return passed && verifyFilePaneEnterOpensCurrentFolder() ? 0 : 1;
+    if (application.arguments().contains("--inspector-selection-only"))
+        return passed && verifyInspectorSelectedWithoutCurrent() ? 0 : 1;
+    if (application.arguments().contains("--preview-brand-only"))
+        return passed && verifyPreviewBrandOnly() ? 0 : 1;
     // Screenshot capture modes exercise their own layouts. Run the font probe in
     // the invariant/theme pass so captures do not repeat a global style reset.
     if (!qEnvironmentVariableIsSet("FILE_MANAGER_VISUAL_CAPTURE_ONLY"))
@@ -1148,6 +1607,22 @@ int main(int argc, char* argv[])
             if (!dialog) return;
             captured = dialog->objectName() == "TransferConflictDialog"
                 && dialog->grab().save(visualOutputPath("conflict-layout.png"));
+            auto* location = dialog->findChild<QPlainTextEdit*>("SourceLocationValue");
+            if (location) {
+                const QImage unfocused = dialog->grab().toImage();
+                location->setFocus(Qt::TabFocusReason);
+                QApplication::processEvents();
+                const QImage focused = dialog->grab().toImage();
+                const QPoint border = location->mapTo(dialog, QPoint(1, 1));
+                const qreal scale = focused.devicePixelRatio();
+                const QPoint pixel(qRound(border.x() * scale), qRound(border.y() * scale));
+                passed &= expect(location->hasFocus() && unfocused.pixelColor(pixel)
+                        != focused.pixelColor(pixel),
+                    "Keyboard focus on conflict details should have a visible border.");
+                captured &= dialog->grab().save(visualOutputPath("conflict-detail-focus.png"));
+            } else {
+                passed &= expect(false, "Find the focusable source location in conflict details.");
+            }
             dialog->reject();
         });
         const auto result = filemanager::ui::ConflictDialog::run(
@@ -1833,6 +2308,7 @@ int main(int argc, char* argv[])
         "An explicit launch folder should initialize the first pane directly.");
     directStartupWindow.close();
 
+    passed &= verifyInspectorSelectedWithoutCurrent();
     {
         MainWindow previewSwitchWindow(fixture.path());
         previewSwitchWindow.show();
@@ -1840,10 +2316,17 @@ int main(int argc, char* argv[])
         auto* tabs = previewSwitchWindow.findChild<QTabBar*>("FolderTabBar");
         auto* details = previewSwitchWindow.findChild<QWidget*>("DetailsPane");
         auto* title = previewSwitchWindow.findChild<QLabel*>("Title");
+        auto* previewImage = previewSwitchWindow.findChild<QLabel*>("PreviewImage");
         auto* status = previewSwitchWindow.findChild<QStatusBar*>("ApplicationStatusBar");
         QAction* newTab = previewSwitchWindow.findChild<QAction*>("tab.new");
         QAction* inspector = previewSwitchWindow.findChild<QAction*>("panel.inspector");
-        if (source && tabs && details && title && status && newTab && inspector) {
+        if (source && tabs && details && title && previewImage && status && newTab && inspector) {
+            const auto showsBrandLogo = [previewImage] {
+                return !previewImage->pixmap().isNull()
+                    && previewImage->pixmap().toImage()
+                        == filemanager::ui::BrandIdentity::logo(
+                            QSize(220, 220), previewImage->devicePixelRatioF()).toImage();
+            };
             inspector->trigger();
             passed &= expect(details->isVisible(),
                 "The tab-switch preview fixture should show the Details pane.");
@@ -1864,16 +2347,25 @@ int main(int argc, char* argv[])
             previewSettle.exec();
             passed &= expect(tabs->count() == 2 && tabs->currentIndex() == 1
                     && title->text() == "Select a file"
-                    && status->currentMessage().contains("0 selected"),
-                "A new unselected tab should clear the prior tab's preview and status selection.");
+                    && status->currentMessage().contains("0 selected")
+                    && showsBrandLogo(),
+                "A new unselected tab should show the brand placeholder and clear the prior selection.");
             tabs->setCurrentIndex(0);
             QApplication::processEvents();
             passed &= expect(title->text() != "Select a file"
                     && status->currentMessage().contains("1 selected"),
                 "Returning to the selected tab should restore its preview and status selection.");
+            source->navigate(fixture.filePath("Empty"));
+            QEventLoop emptyPreviewSettle;
+            QTimer::singleShot(300, &emptyPreviewSettle, &QEventLoop::quit);
+            emptyPreviewSettle.exec();
+            passed &= expect(title->text() == "Select a file"
+                    && status->currentMessage().contains("0 selected")
+                    && showsBrandLogo(),
+                "Navigating to an empty folder should restore the brand placeholder and clear selection.");
         } else {
             passed &= expect(false,
-                "The preview tab fixture requires its pane, tab bar, Details pane, status and actions.");
+                "The preview tab fixture requires its pane, tab bar, Details pane, image, status and actions.");
         }
         previewSwitchWindow.close();
     }
@@ -1925,11 +2417,18 @@ int main(int argc, char* argv[])
 
     if (auto* status = window.findChild<QStatusBar*>("ApplicationStatusBar")) {
         auto* transient = new QPushButton("Undo batch rename", status);
+        transient->setFocusPolicy(Qt::StrongFocus);
         status->addPermanentWidget(transient);
         status->layout()->activate();
         passed &= expect(status->height() >= transient->sizeHint().height() + 2
                 && status->rect().contains(transient->geometry()),
             "The main status bar must contain a temporary action without clipping text.");
+        const QImage unfocusedAction = transient->grab().toImage();
+        transient->setFocus(Qt::ShortcutFocusReason);
+        QApplication::processEvents();
+        passed &= expect(QApplication::focusWidget() == transient
+                && unfocusedAction != transient->grab().toImage(),
+            "A temporary status action must show visible keyboard focus.");
         status->removeWidget(transient);
         delete transient;
     }
@@ -2701,22 +3200,13 @@ int main(int argc, char* argv[])
         : baselineOverride;
     const bool invariantsOnly = application.arguments().contains("--invariants-only");
     if (application.arguments().contains("--update-baseline")) {
-        QDir().mkpath(QFileInfo(baselinePath).absolutePath());
-        passed &= expect(screenshot.save(baselinePath), "Visual baseline should save.");
+        passed &= expect(savePathNeutralBaseline(screenshot, baselinePath),
+            "The path-neutral visual baseline should save.");
     } else if (!invariantsOnly) {
         const QImage baseline(baselinePath);
         passed &= expect(!baseline.isNull(), "Visual baseline should exist.");
         if (!baseline.isNull() && baseline.size() == screenshot.size()) {
             const QImage expected = baseline.convertToFormat(QImage::Format_RGBA8888);
-            // Run-specific tab names, paths, timestamps, and recent-folder labels are
-            // excluded from pixel comparison. Keep the raw screenshot for review.
-            const auto isVolatilePixel = [](int x, int y) {
-                return (x >= 285 && x < 525 && y >= 90 && y < 138)
-                    || (x >= 440 && x < 1180 && y >= 140 && y < 205)
-                    || (x >= 850 && x < 1135 && y >= 275 && y < 435)
-                    || (x >= 20 && x < 285 && y >= 635 && y < 680)
-                    || (x >= 130 && y >= 775);
-            };
             qsizetype changedPixels = 0;
             qsizetype comparedPixels = 0;
             double totalDifference = 0;
@@ -2725,7 +3215,7 @@ int main(int argc, char* argv[])
                 const QRgb* actualLine = reinterpret_cast<const QRgb*>(screenshot.constScanLine(y));
                 const QRgb* expectedLine = reinterpret_cast<const QRgb*>(expected.constScanLine(y));
                 for (int x = 0; x < screenshot.width(); ++x) {
-                    if (isVolatilePixel(x, y))
+                    if (isVolatileBaselinePixel(x, y))
                         continue;
                     ++comparedPixels;
                     const int difference = std::abs(qRed(actualLine[x]) - qRed(expectedLine[x]))

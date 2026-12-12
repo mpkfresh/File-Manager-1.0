@@ -23,6 +23,7 @@ public:
 
     Role startOrForward(const QStringList& paths, QString* error = nullptr,
         bool foldersOnly = false);
+    QString endpointName() const { return serverName_; }
 
 signals:
     void pathsReceived(const QStringList& paths);

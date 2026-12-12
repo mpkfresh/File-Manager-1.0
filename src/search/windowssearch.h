@@ -18,6 +18,7 @@ struct WindowsSearchResult
 class WindowsSearch final
 {
 public:
+    static bool pathWithinSelectedScope(const QString& root, const QString& path);
     static WindowsSearchResult query(const QString& root, const QString& name,
         int maximumCandidates, const std::atomic_bool* cancellation = nullptr);
     static WindowsSearchResult queryAqs(const QString& root, const QString& advancedQuery,

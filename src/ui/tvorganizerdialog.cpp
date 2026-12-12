@@ -332,6 +332,7 @@ TvOrganizerDialog::TvOrganizerDialog(const QString& initialDirectory, QWidget* p
     state_->details->setObjectName("TvOrganizerSelectedMapping");
     state_->details->setAccessibleName("Selected organizer mapping, full source and destination paths");
     state_->details->setReadOnly(true);
+    state_->details->setTabChangesFocus(true);
     state_->details->setMaximumHeight(80);
     state_->details->setPlaceholderText("Select a row to read and copy its full paths and reason.");
     layout->addWidget(state_->details);

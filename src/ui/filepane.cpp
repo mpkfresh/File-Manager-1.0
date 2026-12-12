@@ -1077,7 +1077,13 @@ QString FilePane::selectedPath() const
 {
     if (homeLocation_)
         return homeView_ ? homeView_->selectedPath() : QString{};
-    const QModelIndex index = view()->currentIndex();
+    QModelIndex index = view()->currentIndex();
+    if (const QItemSelectionModel* selection = view()->selectionModel()) {
+        const QModelIndexList rows = selection->selectedRows(0);
+        if (!rows.isEmpty() && (!index.isValid() || index.model() != proxy_
+                || !selection->isSelected(index)))
+            index = rows.constFirst();
+    }
     if (!index.isValid() || index.model() != proxy_)
         return {};
     const QModelIndex source = proxy_->mapToSource(index);
@@ -2168,6 +2174,19 @@ bool FilePane::eventFilter(QObject* watched, QEvent* event)
 
     if (!sourceView)
         return QWidget::eventFilter(watched, event);
+
+    if (event->type() == QEvent::KeyPress) {
+        const auto* key = static_cast<QKeyEvent*>(event);
+        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
+            && !(key->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier
+                | Qt::AltModifier | Qt::MetaModifier))) {
+            const QModelIndex current = sourceView->currentIndex().siblingAtColumn(0);
+            if (current.isValid()) {
+                activateIndex(current);
+                return true;
+            }
+        }
+    }
 
     if (selectionCheckBoxes_ && event->type() == QEvent::KeyPress) {
         auto* key = static_cast<QKeyEvent*>(event);

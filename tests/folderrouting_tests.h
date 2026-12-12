@@ -1,5 +1,6 @@
 #pragma once
 #include "platform/folderrouting.h"
+#include "platform/windowsfolderintegration.h"
 #include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -86,6 +87,47 @@ inline bool runFolderRoutingTests()
     const auto absent = RegOpenKeyExW(HKEY_CURRENT_USER, wide(root + '\\' + drive), 0, KEY_READ, &missing);
     if (missing) RegCloseKey(missing);
     check(absent == ERROR_FILE_NOT_FOUND, "new drive shell keys are removed after absence restoration");
+    missing = nullptr;
+    const auto journalAbsent = RegOpenKeyExW(HKEY_CURRENT_USER, wide(root + "\\Journal"), 0, KEY_READ, &missing);
+    if (missing) RegCloseKey(missing);
+    check(journalAbsent == ERROR_FILE_NOT_FOUND, "recovery key is removed after exact restoration");
+
+    // A separately registered File Manager command lives below the same shell
+    // parent. It must be removed before restoring a default-routing journal;
+    // the first restore refuses to erase that sibling and remains recoverable.
+    const QString classes = root + "\\Classes";
+    check(setFolderRouting(true, app, root).success, "combined integration fixture enables default routing");
+    check(setWindowsFolderCommandRegistered(true, app, classes).success,
+        "combined integration fixture enables the separate folder command");
+    check(!setFolderRouting(false, app, root).success
+            && folderRoutingStatus(app, root).state == FolderRoutingState::RecoveryNeeded,
+        "default restoration preserves the separate command and recovery record");
+    check(setWindowsFolderCommandRegistered(false, app, classes).success,
+        "separate folder command can be removed first for exact restoration");
+    check(setFolderRouting(false, app, root).success
+            && folderRoutingStatus(app, root).state == FolderRoutingState::Off,
+        "combined integration restores after the separate command is removed");
+    check(read(directory, {}, &type) == prior && type == REG_BINARY,
+        "combined restore retains the exact previous default value");
+    missing = nullptr;
+    const auto combinedAbsent = RegOpenKeyExW(HKEY_CURRENT_USER, wide(root + '\\' + drive), 0, KEY_READ, &missing);
+    if (missing) RegCloseKey(missing);
+    check(combinedAbsent == ERROR_FILE_NOT_FOUND,
+        "combined restore removes a newly created drive shell parent");
+
+    check(setFolderRouting(true, app, root).success, "independent command fixture enables default routing");
+    check(setWindowsFolderCommandRegistered(true, app, classes).success,
+        "independent command fixture enables the separate command");
+    check(restoreFolderRoutingKeepingCommand(app, root).success
+            && folderRoutingStatus(app, root).state == FolderRoutingState::Off,
+        "default routing restores while retaining the separate command");
+    const auto retainedCommand = windowsFolderCommandStatus(app, classes);
+    check(retainedCommand.registered && retainedCommand.current,
+        "independent separate folder command remains current");
+    check(read(directory, {}, &type) == prior && type == REG_BINARY,
+        "independent restore retains the exact previous default value");
+    check(setWindowsFolderCommandRegistered(false, app, classes).success,
+        "independent command fixture cleanup");
 
     check(setFolderRouting(true, app, root).success, "second independent fixture transaction enables");
     check(put(directory, {}, REG_SZ, stringBytes("AnotherApplication")), "later choice setup");

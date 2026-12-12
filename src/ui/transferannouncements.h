@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/localizedformat.h"
+
 #include <QString>
 
 namespace filemanager::ui {
@@ -17,8 +19,10 @@ inline QString transferFinishedAnnouncement(bool move, bool cancelled, int error
 {
     const QString operation = move ? QStringLiteral("Move") : QStringLiteral("Copy");
     if (errorCount > 0) {
-        return QStringLiteral("%1 incomplete. %2 item failure(s) require attention.")
-            .arg(operation).arg(errorCount);
+        return QStringLiteral("%1 incomplete. %2")
+            .arg(operation, localizedCount(errorCount,
+                QStringLiteral("item failed and needs attention."),
+                QStringLiteral("items failed and need attention.")));
     }
     if (cancelled)
         return operation + QStringLiteral(" cancelled.");

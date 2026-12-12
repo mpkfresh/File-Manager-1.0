@@ -325,7 +325,7 @@ target_link_libraries(FileManagerLib PUBLIC
     Qt6::Concurrent Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Network Qt6::Sql Qt6::Widgets
     MINIZIP::minizip)
 if(WIN32)
-    target_link_libraries(FileManagerLib PUBLIC bcrypt cldapi crypt32 dwmapi mpr pathcch propsys shell32 ole32
+    target_link_libraries(FileManagerLib PUBLIC advapi32 bcrypt cldapi crypt32 dwmapi mpr pathcch propsys shell32 ole32
         runtimeobject searchsdk userenv uuid windowsapp)
 endif()
 target_include_directories(FileManagerLib PUBLIC src)
@@ -532,6 +532,10 @@ if(FILE_MANAGER_BUILD_TESTS)
         FileManagerPreviewHelperFixture)
     file_manager_enable_warnings(FileManagerWorkspaceTests)
     add_test(NAME FileManagerWorkspaceTests COMMAND FileManagerWorkspaceTests)
+    qt_add_executable(FileManagerSingleInstanceTests tests/singleinstance_tests.cpp)
+    target_link_libraries(FileManagerSingleInstanceTests PRIVATE FileManagerLib)
+    file_manager_enable_warnings(FileManagerSingleInstanceTests)
+    add_test(NAME FileManagerSingleInstanceTests COMMAND FileManagerSingleInstanceTests)
     qt_add_executable(FileManagerIconSchedulerTests tests/fileiconscheduler_tests.cpp)
     target_link_libraries(FileManagerIconSchedulerTests PRIVATE FileManagerLib)
     file_manager_enable_warnings(FileManagerIconSchedulerTests)

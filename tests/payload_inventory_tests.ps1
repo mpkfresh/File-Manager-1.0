@@ -1,9 +1,10 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\packaging\PayloadInventory.ps1')
 
-function Expect-InventoryRejection([string[]]$Paths, [string]$Pattern) {
+function Expect-InventoryRejection([string[]]$Paths, [string]$Pattern,
+        [string]$ProductVersion = '0.9.5') {
     $rejected = $false
-    try { Assert-FileManagerPayloadPaths -Paths $Paths } catch {
+    try { Assert-FileManagerPayloadPaths -Paths $Paths -ProductVersion $ProductVersion } catch {
         $rejected = $_.Exception.Message -like $Pattern
         if (-not $rejected) { throw }
     }
@@ -15,6 +16,10 @@ Assert-FileManagerPayloadPaths -Paths $approved
 Assert-FileManagerPayloadPaths -Paths @($approved | ForEach-Object { $_.Replace('/', '\').ToUpperInvariant() })
 $oneOh = @(Get-FileManagerPayloadPaths -ProductVersion '1.0.0')
 Assert-FileManagerPayloadPaths -Paths $oneOh -ProductVersion '1.0.0'
+$caseVariant = @($oneOh | ForEach-Object {
+    if ($_ -ceq 'd3dcompiler_47.dll') { 'D3Dcompiler_47.dll' } else { $_ }
+})
+Expect-InventoryRejection $caseVariant '*Missing: d3dcompiler_47.dll; unexpected: D3Dcompiler_47.dll*' '1.0.0'
 if ($oneOh.Count -ne $approved.Count -or
         'manifest/media-provenance.json' -cnotin $oneOh -or
         'sbom/qtmultimedia-6.11.2.cdx.json' -cin $oneOh) {

@@ -424,6 +424,28 @@ foreach ($runtime in $runtimeSources) {
     }
 }
 
+# Windows resolves case-only filename differences, but ZIP entries and privacy
+# checks preserve exact spelling. Normalize staged files to the pinned 1.0
+# manifest through a temporary name before inventory and archive creation.
+if ($ExpectedPayloadManifest -and [Version]$ProductVersion -ge [Version]'1.0.0') {
+    foreach ($entry in $entries) {
+        $desired = Join-Path $stage ($entry.path.Replace('/', '\'))
+        $canonicalName = [IO.Path]::GetFileName([string]$entry.path)
+        $matches = @(Get-ChildItem -LiteralPath (Split-Path -Parent $desired) -File -Force |
+            Where-Object { $_.Name -ieq $canonicalName })
+        if ($matches.Count -ne 1) {
+            throw "Expected one staged payload member: $($entry.path)"
+        }
+        $item = $matches[0]
+        if ($item.Name -cne $canonicalName) {
+            $temporary = Join-Path $item.DirectoryName (
+                'case-fix-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+            Move-Item -LiteralPath $item.FullName -Destination $temporary -ErrorAction Stop
+            Move-Item -LiteralPath $temporary -Destination $desired -ErrorAction Stop
+        }
+    }
+}
+
 $unexpectedExecutables = Get-ChildItem -LiteralPath $stage -Filter '*.exe' -File |
     Where-Object Name -NotIn $executables
 if ($unexpectedExecutables) {

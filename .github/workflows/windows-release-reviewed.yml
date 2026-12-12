@@ -592,7 +592,7 @@ jobs:
           & $env:ComSpec /d /c $buildCommand
           if ($LASTEXITCODE) { throw 'Reviewed Release build failed.' }
           $bin = 'out/build/windows-release-reviewed/Release'
-          foreach ($name in @('FileManager','FileManagerShellHost','FileManagerPreviewHost','FileManagerContextMenuHost','FileManagerMaintenance','FileManagerCoreTests','FileManagerVisualTests','FileManagerWorkspaceTests')) {
+          foreach ($name in @('FileManager','FileManagerShellHost','FileManagerPreviewHost','FileManagerContextMenuHost','FileManagerMaintenance','FileManagerCoreTests','FileManagerVisualTests','FileManagerWorkspaceTests','FileManagerSingleInstanceTests')) {
             $path = Join-Path $bin "$name.exe"
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing built binary: $name" }
             $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
@@ -776,6 +776,12 @@ jobs:
           foreach ($directory in @($env:TMP, $env:LOCALAPPDATA, $env:APPDATA)) {
             New-Item -ItemType Directory -Path $directory -ErrorAction Stop | Out-Null
           }
+          $ipcLog = Join-Path $env:RUNNER_TEMP 'single-instance-test.txt'
+          & ctest --test-dir out/build/windows-release-reviewed -C Release `
+            --timeout 30 --no-tests=error --output-on-failure `
+            -R '^FileManagerSingleInstanceTests$' *> $ipcLog
+          if ($LASTEXITCODE) { throw 'Single-instance same-user forwarding check failed.' }
+          Write-Output 'Single-instance same-user forwarding passed; raw output stays on the runner.'
           & ctest --test-dir out/build/windows-release-reviewed -C Release `
             --timeout 180 -R '^FileManagerCoreTests$'
           if ($LASTEXITCODE) { throw 'Core check failed on the reviewed-media runtime.' }

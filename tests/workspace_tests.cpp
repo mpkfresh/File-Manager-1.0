@@ -75,6 +75,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QCompleter>
 #include <QCryptographicHash>
 #include <QDebug>
 #include <QDataStream>
@@ -94,6 +95,7 @@
 #include <QListView>
 #include <QListWidget>
 #include <QLineEdit>
+#include <QPointer>
 #include <QLabel>
 #include <QProcess>
 #include <QPushButton>
@@ -871,6 +873,75 @@ bool runFfmpegCompressedVideoTest(const QString& path, const QString& expectedSh
 #endif
 }
 
+bool runM4bHashMetadataTest(const QString& path, const QString& expectedSha256)
+{
+#ifdef Q_OS_WIN
+    if (!expect(qEnvironmentVariable("QT_MEDIA_BACKEND") == "ffmpeg",
+            "The M4B metadata check must select the FFmpeg backend."))
+        return false;
+    const QFileInfo info(path);
+    if (!expect(info.isAbsolute() && info.isFile() && info.size() > 0
+            && info.size() <= 1024 * 1024
+            && info.fileName().contains(QLatin1Char('#'))
+            && info.suffix().compare(QStringLiteral("m4b"), Qt::CaseInsensitive) == 0,
+            "The M4B metadata fixture must be a small local #-named file."))
+        return false;
+    QFile file(path);
+    if (!expect(file.open(QIODevice::ReadOnly), "The M4B fixture should be readable."))
+        return false;
+    const QByteArray bytes = file.readAll();
+    if (!expect(bytes.size() == info.size() && bytes.mid(4, 4) == "ftyp"
+            && QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()
+                == expectedSha256.toLatin1().toLower(),
+            "The M4B fixture should match its reviewed MP4-format bytes."))
+        return false;
+    file.close();
+
+    filemanager::preview::MediaMetadataProvider provider;
+    const bool async = !provider.request(path).has_value();
+    QEventLoop wait;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    bool notified = false;
+    QObject::connect(&timeout, &QTimer::timeout, &wait, &QEventLoop::quit);
+    QObject::connect(&provider, &filemanager::preview::MediaMetadataProvider::metadataReady,
+        &wait, [&](const QString& readyPath) {
+            if (readyPath == info.absoluteFilePath()) {
+                notified = true;
+                wait.quit();
+            }
+        });
+    timeout.start(9000);
+    wait.exec();
+    const auto metadata = provider.request(path);
+    const qint64 duration = metadata ? metadata->durationMs : 0;
+    std::fprintf(stdout, "m4b_hash_metadata async=%d notified=%d durationMs=%lld\n",
+        async, notified, static_cast<long long>(duration));
+    if (duration == 0) {
+        const auto diagnostic = filemanager::preview::runSandboxedPreviewHost(
+            path, QStringLiteral("media"), 9000, 1024 * 1024);
+        const QString error = diagnostic.error;
+        const char* stage = error.contains(QStringLiteral("profile"), Qt::CaseInsensitive)
+            ? "profile" : error.contains(QStringLiteral("runtime"), Qt::CaseInsensitive)
+            ? "runtime" : error.contains(QStringLiteral("opened"), Qt::CaseInsensitive)
+            ? "source-open" : error.contains(QStringLiteral("security"), Qt::CaseInsensitive)
+            ? "security" : error.contains(QStringLiteral("boundary"), Qt::CaseInsensitive)
+            ? "boundary" : error.contains(QStringLiteral("failed or crashed"), Qt::CaseInsensitive)
+            ? "helper-exit" : error.contains(QStringLiteral("timed out"), Qt::CaseInsensitive)
+            ? "timeout" : "other";
+        std::fprintf(stderr, "m4b_helper_stage=%s success=%d sandboxed=%d job=%d exit=%d\n",
+            stage, diagnostic.success, diagnostic.sandboxed, diagnostic.jobRestricted,
+            diagnostic.exitCode);
+    }
+    return expect(async && notified && duration >= 3000 && duration <= 3500,
+        "The restricted media provider should load duration for a #-named M4B.");
+#else
+    Q_UNUSED(path);
+    Q_UNUSED(expectedSha256);
+    return true;
+#endif
+}
+
 } // namespace
 
 bool runReviewedTransferTests();
@@ -1024,6 +1095,97 @@ bool runOperationJournalBatchTests()
             }
         }
     }
+
+    return passed;
+}
+
+bool runOperationJournalRecoveryTests()
+{
+    QTemporaryDir root;
+    bool passed = expect(root.isValid(),
+        "A disposable focused recovery fixture should be available.");
+    if (!root.isValid())
+        return false;
+    QString error;
+    const QString cleanupSource = root.filePath("retry-source.txt");
+    QFile source(cleanupSource);
+    passed &= expect(source.open(QIODevice::WriteOnly) && source.write("original") == 8,
+        "The focused recovery source should be written.");
+    source.close();
+    const QString retryDirectory = root.filePath("retry-destination");
+    passed &= expect(QDir().mkpath(retryDirectory),
+        "The disposable recovery retry destination should be available.");
+    if (QFileInfo::exists(cleanupSource) && QFileInfo(retryDirectory).isDir()) {
+        filemanager::files::TransferQueue originalQueue;
+        QEventLoop originalCompleted;
+        bool originalFinished = false;
+        QObject::connect(&originalQueue, &filemanager::files::TransferQueue::jobFinished,
+            &originalCompleted, [&] { originalFinished = true; originalCompleted.quit(); });
+        originalQueue.enqueue({{cleanupSource}, retryDirectory,
+            filemanager::files::TransferOperation::Copy});
+        QTimer::singleShot(5000, &originalCompleted, &QEventLoop::quit);
+        originalCompleted.exec();
+        const auto originalHistory = originalQueue.history();
+        passed &= expect(originalFinished && originalHistory.size() == 1
+                && originalHistory.first().manifest.size() == 1,
+            "The recovery retry fixture should commit exactly one copied file.");
+        if (originalFinished && originalHistory.size() == 1
+                && originalHistory.first().manifest.size() == 1) {
+            auto interrupted = originalHistory.first();
+            interrupted.durableId = QStringLiteral("verified-cleanup-and-retry");
+            interrupted.state = filemanager::files::TransferJobState::Running;
+            const QString retryJournalPath = root.filePath("retry-journal.dat");
+            filemanager::files::OperationJournal retryJournal(retryJournalPath);
+            retryJournal.synchronize({interrupted});
+            error.clear();
+            const bool retrySaved = retryJournal.flush(&error);
+            if (!retrySaved)
+                std::fprintf(stderr, "Recovery journal save: %s\n", error.toUtf8().constData());
+            passed &= expect(retrySaved,
+                "The retry baseline should persist before simulating interruption.");
+            filemanager::files::OperationJournal recovered(retryJournalPath);
+            const bool recoveredLoaded = recovered.load(&error);
+            const QString destination = interrupted.manifest.first().destinationPath;
+            passed &= expect(recoveredLoaded
+                    && recovered.verifiedCleanupPaths(interrupted.durableId)
+                        == QStringList{destination},
+                "Recovery should identify only the unchanged committed destination.");
+            if (recoveredLoaded) {
+                const auto cleanup = recovered.cleanupVerifiedCreatedItems(interrupted.durableId);
+                passed &= expect(cleanup.removedPaths == QStringList{destination}
+                        && cleanup.refusedPaths.isEmpty() && cleanup.errors.isEmpty()
+                        && !QFileInfo::exists(destination) && QFileInfo::exists(cleanupSource),
+                    "Verified cleanup should remove its own copy while preserving the source.");
+
+                const auto retry = recovered.retryRequest(interrupted.durableId);
+                passed &= expect(retry.has_value() && retry->sources == QStringList{cleanupSource},
+                    "Recovery should offer a fresh request while the original source exists.");
+                if (retry) {
+                    filemanager::files::TransferQueue retryQueue;
+                    QEventLoop retryCompleted;
+                    bool retryFinished = false;
+                    QObject::connect(&retryQueue, &filemanager::files::TransferQueue::jobFinished,
+                        &retryCompleted, [&] { retryFinished = true; retryCompleted.quit(); });
+                    retryQueue.enqueue(*retry);
+                    QTimer::singleShot(5000, &retryCompleted, &QEventLoop::quit);
+                    retryCompleted.exec();
+                    const auto retryHistory = retryQueue.history();
+                    passed &= expect(retryFinished && retryHistory.size() == 1
+                            && retryHistory.first().state
+                                == filemanager::files::TransferJobState::Succeeded
+                            && retryHistory.first().durableId != interrupted.durableId
+                            && QFileInfo::exists(destination),
+                        "A recovery retry should run as a new successful operation.");
+                }
+                passed &= expect(QFile::remove(cleanupSource),
+                    "The retry source should be removable for the unavailable-source check.");
+                QStringList unavailable;
+                passed &= expect(!recovered.retryRequest(interrupted.durableId, &unavailable)
+                        && unavailable == QStringList{cleanupSource},
+                    "Recovery should refuse retry after its only source disappears.");
+            }
+        }
+    }
     return passed;
 }
 
@@ -1048,6 +1210,32 @@ int main(int argc, char* argv[])
     const unsigned initialIconFloatingControl = iconFloatingControl();
 #endif
     const QStringList arguments = application.arguments();
+    if (arguments == QStringList{arguments.constFirst(), "--short-preview-only"}) {
+        QTemporaryDir fixtureDir;
+        if (!fixtureDir.isValid()) return 40;
+        const QString path = QDir(fixtureDir.path()).filePath("V99-peer-preview.txt");
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)
+                || file.write("V99 peer text preview fixture") != 29)
+            return 41;
+        file.close();
+        const auto direct = filemanager::preview::PreviewService{}.load(path);
+        const auto preview = filemanager::preview::PreviewController::loadIsolated(path);
+        std::fprintf(stdout, "Short preview: direct_bytes=%lld direct_exact=%d "
+            "isolated_success=%d isolated_kind=%d isolated_bytes=%lld "
+            "isolated_exact=%d error_chars=%lld\n",
+            static_cast<long long>(direct.text.toUtf8().size()),
+            direct.text == QStringLiteral("V99 peer text preview fixture"),
+            preview.success, static_cast<int>(preview.preview.kind),
+            static_cast<long long>(preview.preview.text.toUtf8().size()),
+            preview.preview.text == QStringLiteral("V99 peer text preview fixture"),
+            static_cast<long long>(preview.error.size()));
+        return direct.kind == filemanager::preview::PreviewKind::Text
+                && direct.text == QStringLiteral("V99 peer text preview fixture")
+                && preview.success && preview.preview.kind == filemanager::preview::PreviewKind::Text
+                && preview.preview.text == QStringLiteral("V99 peer text preview fixture")
+            ? 0 : 42;
+    }
     if (arguments == QStringList{arguments.constFirst(), "--helper-output-fixture"})
         return filemanager::platform::writeHelperReply(helperOutputFixture()) ? 0 : 21;
     if (arguments == QStringList{arguments.constFirst(), "--helper-echo-fixture"}) {
@@ -1118,8 +1306,38 @@ int main(int argc, char* argv[])
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsStore.path());
     QSettings().clear();
+    if (arguments == QStringList{arguments.constFirst(), "--aqs-toggle-only"}) {
+        if (!isolatedHome.isValid())
+            return 1;
+        filemanager::search::SessionSearchHistory history;
+        filemanager::ui::FileSearchDialog dialog(isolatedHome.path(), &history);
+        auto* query = dialog.findChild<QLineEdit*>("FileSearchQuery");
+        auto* toggle = dialog.findChild<QCheckBox*>("FileSearchUseAqs");
+        bool ok = expect(query && toggle, "The AQS dialog exposes its query and mode control.");
+        if (!ok)
+            return 1;
+        QPointer<QCompleter> completer(query->completer());
+        ok &= expect(!completer.isNull(), "Ordinary search owns a live history completer.");
+        if (!ok)
+            return 1;
+        for (int change = 0; change < 2; ++change) {
+            toggle->setChecked(true);
+            QApplication::processEvents();
+            ok &= expect(!completer.isNull() && query->completer() == nullptr,
+                "AQS detaches the history completer without deleting it.");
+            if (completer.isNull())
+                return 1;
+            toggle->setChecked(false);
+            QApplication::processEvents();
+            ok &= expect(query->completer() == completer.data(),
+                "Ordinary search restores the same live history completer.");
+        }
+        return ok ? 0 : 1;
+    }
     if (arguments == QStringList{arguments.constFirst(), "--guarded-cross-volume-only"})
         return runGuardedCrossVolumeTests() ? 0 : 1;
+    if (arguments == QStringList{arguments.constFirst(), "--journal-recovery-only"})
+        return runOperationJournalRecoveryTests() ? 0 : 1;
     if (arguments == QStringList{arguments.constFirst(), "--journal-batch-only"})
         return runOperationJournalBatchTests() ? 0 : 1;
     if (arguments == QStringList{arguments.constFirst(), "--cloud-preview-only"})
@@ -1130,9 +1348,14 @@ int main(int argc, char* argv[])
         return runFfmpegCandidateVideoTest() ? 0 : 1;
     if (arguments.size() == 4 && arguments.at(1) == "--ffmpeg-compressed-video-only")
         return runFfmpegCompressedVideoTest(arguments.at(2), arguments.at(3)) ? 0 : 1;
+    if (arguments.size() == 4 && arguments.at(1) == "--m4b-hash-metadata-only")
+        return runM4bHashMetadataTest(arguments.at(2), arguments.at(3)) ? 0 : 1;
+    if (arguments == QStringList{arguments.constFirst(), "--folder-routing-only"})
+        return runFolderRoutingTests() ? 0 : 1;
     bool passed = expect(isolatedHome.isValid(), "The isolated filesystem-model home should open.");
     phasePassed = &passed;
     passed &= runOperationJournalBatchTests();
+    passed &= runOperationJournalRecoveryTests();
     passed &= runCloudPreviewNoHydrationTests();
     passed &= runWinEKeyStateTests();
     passed &= runWinEIntegrationTests();
@@ -1781,6 +2004,21 @@ int main(int argc, char* argv[])
     passed &= expect(isolatedArchivePreview.success
             && isolatedArchivePreview.preview.text.contains("folder/readme.txt"),
         "The preview helper should return a valid bounded archive summary across its protocol.");
+    const QString shortTextPath = archiveRoot.filePath("short-preview.txt");
+    constexpr auto shortTextBytes = "V99 peer text preview fixture";
+    QFile shortText(shortTextPath);
+    passed &= expect(shortText.open(QIODevice::WriteOnly)
+            && shortText.write(shortTextBytes) == 29,
+        "The short text preview fixture should contain exactly 29 bytes.");
+    shortText.close();
+    const auto directShortTextPreview = filemanager::preview::PreviewService{}.load(shortTextPath);
+    const auto shortTextPreview = filemanager::preview::PreviewController::loadIsolated(shortTextPath);
+    passed &= expect(directShortTextPreview.kind == filemanager::preview::PreviewKind::Text
+            && directShortTextPreview.text == QString::fromLatin1(shortTextBytes)
+            && shortTextPreview.success
+            && shortTextPreview.preview.kind == filemanager::preview::PreviewKind::Text
+            && shortTextPreview.preview.text == QString::fromLatin1(shortTextBytes),
+        "The isolated text preview must return only the selected file's 29 bytes.");
 #ifdef Q_OS_WIN
     phase("preview_cleanup_begin");
     QTemporaryDir cleanupParent;
@@ -3120,7 +3358,7 @@ int main(int argc, char* argv[])
             &forwardingWait, &QEventLoop::quit);
         forwardingTimeout.start(5000);
         delayedReader.start(QCoreApplication::applicationFilePath(),
-            {"--single-instance-delayed-ack", instanceName});
+            {"--single-instance-delayed-ack", primaryInstance.endpointName()});
         forwardingWait.exec();
         forwardingTimeout.stop();
         const bool completed = delayedReader.state() == QProcess::NotRunning;
@@ -4267,6 +4505,7 @@ int main(int argc, char* argv[])
             && aqsScope->text().contains(QDir::toNativeSeparators(searchRoot.path())),
         "AQS mode should expose its exact displayed-folder scope and privacy notice.");
     if (aqsToggle && aqsQuery && aqsExtension && aqsDisclosure && aqsSave) {
+        auto* ordinaryCompleter = aqsQuery->completer();
         aqsToggle->setChecked(true);
         QApplication::processEvents();
         passed &= expect(aqsQuery->completer() == nullptr && !aqsExtension->isEnabled()
@@ -4277,6 +4516,15 @@ int main(int argc, char* argv[])
         QEventLoop aqsStart;
         QTimer::singleShot(250, &aqsStart, &QEventLoop::quit);
         aqsStart.exec();
+        aqsToggle->setChecked(false);
+        QApplication::processEvents();
+        passed &= expect(aqsQuery->completer() == ordinaryCompleter
+                && aqsExtension->isEnabled() && aqsSave->isEnabled(),
+            "Leaving AQS restores the same live filename completer and ordinary search controls.");
+        aqsToggle->setChecked(true);
+        aqsToggle->setChecked(false);
+        passed &= expect(aqsQuery->completer() == ordinaryCompleter,
+            "Repeated AQS mode changes retain the filename completer safely.");
         aqsDialog.reject();
         passed &= expect(aqsHistory.entries().isEmpty(),
             "AQS text should not be added to session filename history when the dialog closes.");
@@ -4315,6 +4563,18 @@ int main(int argc, char* argv[])
     passed &= expect(searchBackend == "Direct folder scan",
         "An unindexed temporary scope should fall back to direct link-safe traversal.");
 #ifdef Q_OS_WIN
+    const QString selectedScope = QStringLiteral("C:/Synthetic/Selected");
+    passed &= expect(filemanager::search::WindowsSearch::pathWithinSelectedScope(
+            selectedScope, QStringLiteral("C:/Synthetic/Selected/Nested/report.txt"))
+            && filemanager::search::WindowsSearch::pathWithinSelectedScope(
+                selectedScope, QStringLiteral("c:/synthetic/SELECTED"))
+            && !filemanager::search::WindowsSearch::pathWithinSelectedScope(
+                selectedScope, QStringLiteral("C:/Synthetic/Selected-Private/report.txt"))
+            && !filemanager::search::WindowsSearch::pathWithinSelectedScope(
+                selectedScope, QStringLiteral("C:/Synthetic/Selected/../Private/report.txt"))
+            && !filemanager::search::WindowsSearch::pathWithinSelectedScope(
+                selectedScope, QStringLiteral("relative/report.txt")),
+        "Indexed results must remain inside the selected folder after path normalization.");
     std::atomic_bool cancelledNativeSearch{true};
     const auto cancelledNative = filemanager::search::WindowsSearch::query(
         filemanager::platform::knownFolderPath(filemanager::platform::KnownFolder::Documents),

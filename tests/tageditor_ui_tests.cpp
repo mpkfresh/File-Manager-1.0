@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -57,13 +58,14 @@ bool runTagEditorUiTests()
     const QString catalogPath = fixture.filePath("tags.dat");
 
     filemanager::ui::TagEditorDialog dialog({firstPath, secondPath}, nullptr, catalogPath);
+    auto* scope = dialog.findChild<QPlainTextEdit*>("TagEditorScope");
     auto* input = dialog.findChild<QPlainTextEdit*>("TagEditorLabels");
     auto* inspect = dialog.findChild<QPushButton*>("TagEditorInspect");
     auto* current = dialog.findChild<QPlainTextEdit*>("TagEditorCurrentTags");
     auto* add = dialog.findChild<QPushButton*>("TagEditorAdd");
     auto* remove = dialog.findChild<QPushButton*>("TagEditorRemove");
     auto* status = dialog.findChild<QLabel*>("TagEditorStatus");
-    passed &= expect(input && current && inspect && add && remove && status,
+    passed &= expect(scope && input && current && inspect && add && remove && status,
         "show current-tag status and explicit add/remove controls");
     if (!passed)
         return false;
@@ -73,6 +75,23 @@ bool runTagEditorUiTests()
     input->setPlainText("Books\nSeries");
     passed &= expect(add->isEnabled() && remove->isEnabled(),
         "enable tag actions only with labels and a file selection");
+    scope->setFocus();
+    QApplication::processEvents();
+    QKeyEvent tabPress(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+    QKeyEvent tabRelease(QEvent::KeyRelease, Qt::Key_Tab, Qt::NoModifier);
+    QApplication::sendEvent(scope, &tabPress);
+    QApplication::sendEvent(scope, &tabRelease);
+    passed &= expect(QApplication::focusWidget() == current,
+        "Tab leaves selected-file scope for current-tag status");
+    QApplication::sendEvent(current, &tabPress);
+    QApplication::sendEvent(current, &tabRelease);
+    passed &= expect(QApplication::focusWidget() == input,
+        "Tab leaves current-tag status for the label input");
+    QApplication::sendEvent(input, &tabPress);
+    QApplication::sendEvent(input, &tabRelease);
+    passed &= expect(QApplication::focusWidget() == inspect
+            && input->toPlainText() == "Books\nSeries",
+        "Tab leaves tag input for the first action without changing labels");
     add->click();
     passed &= expect(waitFor([add] { return add->isEnabled(); }),
         "finish background add-tag job");

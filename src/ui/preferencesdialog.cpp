@@ -617,8 +617,9 @@ PreferencesDialog::PreferencesDialog(Dependencies dependencies, QWidget* parent)
     };
     state_->refreshFolderRouting();
     connect(state_->restoreFolderRouting, &QPushButton::clicked, this, [this] {
-        const auto result = platform::setFolderRouting(false, state_->applicationPath);
+        const auto result = platform::restoreFolderRoutingKeepingCommand(state_->applicationPath);
         state_->refreshFolderRouting();
+        state_->folderCommand = platform::windowsFolderCommandStatus(state_->applicationPath);
         if (!result.success) QMessageBox::warning(this, "Folder opening", result.error);
     });
     state_->appPathsIntegration = new QCheckBox("Register FileManager.exe with Windows App Paths", this);
@@ -797,7 +798,8 @@ PreferencesDialog::PreferencesDialog(Dependencies dependencies, QWidget* parent)
     const int operationCount = state_->dependencies.operationJournal
         ? state_->dependencies.operationJournal->records().size() : 0;
     auto* clearOperations = new QPushButton(
-        QStringLiteral("Clear encrypted operation history (%1 record(s))").arg(operationCount), this);
+        QStringLiteral("Clear encrypted operation history (%1)").arg(
+            localizedCount(operationCount, "record", "records")), this);
     clearOperations->setAccessibleName("Clear encrypted operation history");
     clearOperations->setEnabled(operationCount > 0);
     form->addRow("Operation privacy", clearOperations);
@@ -809,7 +811,7 @@ PreferencesDialog::PreferencesDialog(Dependencies dependencies, QWidget* parent)
         QString error;
         if (!state_->dependencies.operationJournal->clear(&error))
             QMessageBox::warning(this, "Could not clear history", error);
-        else { clearOperations->setText("Clear encrypted operation history (0 record(s))"); clearOperations->setEnabled(false); }
+        else { clearOperations->setText("Clear encrypted operation history (0 records)"); clearOperations->setEnabled(false); }
     });
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -832,9 +834,24 @@ bool PreferencesDialog::selectionCheckBoxes() const
 
 void PreferencesDialog::accept()
 {
+    // The default-routing recovery journal may own the Directory/Drive shell
+    // parents. Remove the separate command first when both are being disabled,
+    // so its child keys cannot block exact restoration of those parents.
+    if (state_->folderCommand.manageable && state_->folderCommand.registered
+        && !state_->folderIntegration->isChecked()) {
+        const auto result = platform::setWindowsFolderCommandRegistered(
+            false, state_->applicationPath);
+        if (!result.success) {
+            QMessageBox::warning(this, "Windows integration", result.error);
+            return;
+        }
+        state_->folderCommand = platform::windowsFolderCommandStatus(state_->applicationPath);
+    }
     const bool foldersEnabled = state_->folderRouting.state == platform::FolderRoutingState::Enabled;
     if (state_->defaultFolders->isEnabled() && state_->defaultFolders->isChecked() != foldersEnabled) {
-        const auto result = platform::setFolderRouting(state_->defaultFolders->isChecked(), state_->applicationPath);
+        const auto result = state_->defaultFolders->isChecked()
+            ? platform::setFolderRouting(true, state_->applicationPath)
+            : platform::restoreFolderRoutingKeepingCommand(state_->applicationPath);
         state_->refreshFolderRouting();
         if (!result.success) {
             QMessageBox::warning(this, "Folder opening", result.error);

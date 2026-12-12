@@ -78,6 +78,9 @@ WindowsSearchResult querySta(const QString& root, const QString& queryText,
         status = catalog->GetCrawlScopeManager(&scopeManager);
     const QString scopeUrl = QUrl::fromLocalFile(
         QDir(root).absolutePath() + QLatin1Char('/')).toString(QUrl::FullyEncoded);
+    // The crawl-scope API accepts a file URL; local Windows Search SQL uses file:C:/path.
+    const QString sqlScope = QStringLiteral("file:")
+        + QDir::fromNativeSeparators(QDir(root).absolutePath());
     BOOL included = FALSE;
     if (SUCCEEDED(status)) {
         status = scopeManager->IncludedInCrawlScope(
@@ -99,7 +102,8 @@ WindowsSearchResult querySta(const QString& root, const QString& queryText,
         status = helper->put_QuerySyntax(SEARCH_ADVANCED_QUERY_SYNTAX);
         if (SUCCEEDED(status))
             status = helper->put_QuerySelectColumns(L"System.ItemPathDisplay");
-        const QString restriction = QStringLiteral("SCOPE='%1'").arg(sqlLiteral(scopeUrl));
+        // QueryWhereRestrictions is appended verbatim after the AQS predicate.
+        const QString restriction = QStringLiteral("AND SCOPE='%1'").arg(sqlLiteral(sqlScope));
         if (SUCCEEDED(status)) {
             status = helper->put_QueryWhereRestrictions(
                 reinterpret_cast<LPCWSTR>(restriction.utf16()));
@@ -159,7 +163,7 @@ WindowsSearchResult querySta(const QString& root, const QString& queryText,
             "SELECT TOP %1 System.ItemPathDisplay FROM SYSTEMINDEX "
             "WHERE SCOPE='%2' AND System.ItemNameDisplay LIKE '%3'")
             .arg(maximumCandidates)
-            .arg(sqlLiteral(scopeUrl), fuzzyLikePattern(queryText));
+            .arg(sqlLiteral(sqlScope), fuzzyLikePattern(queryText));
     }
     if (SUCCEEDED(status)) {
         status = command->SetCommandText(DBGUID_DEFAULT,
@@ -224,12 +228,24 @@ WindowsSearchResult querySta(const QString& root, const QString& queryText,
         const auto fieldLength = *reinterpret_cast<const DBLENGTH*>(row.constData() + lengthOffset);
         if (SUCCEEDED(dataStatus) && fieldStatus == DBSTATUS_S_OK
                 && fieldLength > 0 && fieldLength < MaximumPathBytes) {
-            result.paths.append(QString::fromWCharArray(
+            const QString path = QString::fromWCharArray(
                 reinterpret_cast<const wchar_t*>(row.constData()),
-                static_cast<qsizetype>(fieldLength / sizeof(wchar_t))));
+                static_cast<qsizetype>(fieldLength / sizeof(wchar_t)));
+            if (WindowsSearch::pathWithinSelectedScope(QDir(root).absolutePath(), path)) {
+                result.paths.append(path);
+            } else {
+                // Fail closed if a generated query or the index returns a path
+                // outside the folder shown to the user. Do not expose that path.
+                result.usedIndex = false;
+                result.paths.clear();
+                result.diagnostic = QStringLiteral(
+                    "Windows Search returned a result outside the selected folder.");
+            }
         }
         rowset->ReleaseRows(obtained, handles, nullptr, nullptr, nullptr);
         CoTaskMemFree(handles);
+        if (!result.usedIndex)
+            break;
     }
     result.cancelled = cancellation && cancellation->load();
     accessor->ReleaseAccessor(rowAccessor, nullptr);
@@ -240,6 +256,21 @@ WindowsSearchResult querySta(const QString& root, const QString& queryText,
 #endif
 
 } // namespace
+
+bool WindowsSearch::pathWithinSelectedScope(const QString& root, const QString& path)
+{
+    if (root.contains(QChar::Null) || path.contains(QChar::Null))
+        return false;
+    const QString cleanRoot = QDir::cleanPath(QDir::fromNativeSeparators(root));
+    const QString cleanPath = QDir::cleanPath(QDir::fromNativeSeparators(path));
+    if (!QDir::isAbsolutePath(cleanRoot) || !QDir::isAbsolutePath(cleanPath))
+        return false;
+    if (cleanPath.compare(cleanRoot, Qt::CaseInsensitive) == 0)
+        return true;
+    const QString prefix = cleanRoot.endsWith(QLatin1Char('/'))
+        ? cleanRoot : cleanRoot + QLatin1Char('/');
+    return cleanPath.startsWith(prefix, Qt::CaseInsensitive);
+}
 
 WindowsSearchResult WindowsSearch::query(const QString& root, const QString& name,
     int maximumCandidates, const std::atomic_bool* cancellation)

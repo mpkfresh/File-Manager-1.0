@@ -1,4 +1,5 @@
 #include "folderrouting.h"
+#include "windowsfolderintegration.h"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
@@ -119,6 +120,21 @@ bool removeEmptyKey(const QString& path)
     if (result == ERROR_FILE_NOT_FOUND) return true;
     check(result, "Cannot remove empty recovery key");
     return true;
+}
+bool containsOnlyJournal(const QString& path)
+{
+    Key key;
+    check(RegOpenKeyExW(HKEY_CURRENT_USER, wide(path), 0, KEY_READ, &key.handle),
+        "Cannot inspect folder-routing recovery record");
+    DWORD subkeys = 0, values = 0;
+    check(RegQueryInfoKeyW(key.handle, nullptr, nullptr, nullptr, &subkeys, nullptr, nullptr,
+        &values, nullptr, nullptr, nullptr, nullptr),
+        "Cannot inspect folder-routing recovery record contents");
+    if (subkeys != 0 || values != 1) return false;
+    wchar_t name[8]{};
+    DWORD length = 8;
+    const auto result = RegEnumValueW(key.handle, 0, name, &length, nullptr, nullptr, nullptr, nullptr);
+    return result == ERROR_SUCCESS && QString::fromWCharArray(name, length) == QStringLiteral("Journal");
 }
 QString shell(const Scope& s, const QString& kind) { return s.classes + '\\' + kind + "\\shell"; }
 std::vector<Value> plan(const Scope& s, const QString& executable)
@@ -253,7 +269,22 @@ bool restore(const Scope& s, const QString& executable, Journal& journal)
         for (auto it = journal.createdKeys.crbegin(); it != journal.createdKeys.crend(); ++it)
             if (!removeEmptyKey(*it)) clean = false;
     }
-    if (clean) write(s.journal, "Journal", {});
+    if (clean) {
+        // The recovery key was created by this transaction. Remove it as well
+        // as its value so disabling restores the original absence exactly.
+        // Preserve the record if another value or child appeared meanwhile.
+        if (!containsOnlyJournal(s.journal)) return false;
+        write(s.journal, "Journal", {});
+        try {
+            if (!removeEmptyKey(s.journal)) {
+                store(s, executable, journal);
+                return false;
+            }
+        } catch (...) {
+            try { store(s, executable, journal); } catch (...) { /* Keep the original failure. */ }
+            throw;
+        }
+    }
     return clean;
 }
 struct Notify {
@@ -376,4 +407,36 @@ FolderRoutingResult setFolderRouting(bool enabled, const QString& executable, co
     return {false, "Folder routing is available only on Windows."};
 #endif
 }
+FolderRoutingResult restoreFolderRoutingKeepingCommand(
+    const QString& executable, const QString& fixtureRoot)
+{
+#ifdef Q_OS_WIN
+    try {
+        const QString classesRoot = scope(fixtureRoot).classes;
+        const auto command = windowsFolderCommandStatus(executable, classesRoot);
+        if (!command.manageable)
+            return {false, command.detail};
+        if (!command.registered)
+            return setFolderRouting(false, executable, fixtureRoot);
+
+        const auto removed = setWindowsFolderCommandRegistered(false, executable, classesRoot);
+        if (!removed.success)
+            return {false, removed.error};
+        const auto restored = setFolderRouting(false, executable, fixtureRoot);
+        const auto readded = setWindowsFolderCommandRegistered(true, executable, classesRoot);
+        if (!readded.success) {
+            return {false, restored.success
+                ? "Previous folder-opening behavior was restored, but the separate File Manager command could not be restored: " + readded.error
+                : restored.error + " The separate File Manager command could not be restored: " + readded.error};
+        }
+        return restored;
+    } catch (const std::exception& error) {
+        return {false, QString::fromUtf8(error.what())};
+    }
+#else
+    Q_UNUSED(executable); Q_UNUSED(fixtureRoot);
+    return {false, "Folder routing is available only on Windows."};
+#endif
+}
+
 } // namespace filemanager::platform

@@ -28,6 +28,13 @@ int main(int argc, char** argv)
         QTextStream(stderr) << folders.detail << '\n';
         return 1;
     }
+    // Remove the optional child verbs before the default-routing journal
+    // removes shell parents that were absent before this installation.
+    const auto optional = filemanager::platform::removeWindowsIntegrationForInstallation(applicationPath);
+    if (!optional.success) {
+        QTextStream(stderr) << optional.error << '\n';
+        return 1;
+    }
     if (folders.owned) {
         const auto result = filemanager::platform::setFolderRouting(false, applicationPath);
         if (!result.success) {
@@ -42,11 +49,6 @@ int main(int argc, char** argv)
             QTextStream(stderr) << result.error << '\n';
             return 1;
         }
-    }
-    const auto optional = filemanager::platform::removeWindowsIntegrationForInstallation(applicationPath);
-    if (!optional.success) {
-        QTextStream(stderr) << optional.error << '\n';
-        return 1;
     }
     if (!filemanager::preview::removeInstalledPreviewSandbox(&error)) {
         QTextStream(stderr) << error << '\n';

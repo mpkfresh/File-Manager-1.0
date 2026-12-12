@@ -21,6 +21,8 @@
 #include <winrt/base.h>
 #endif
 
+// Keep C++/WinRT's compiled source-location text independent of the build root.
+#line 24 "src/platform/windowsshare.cpp"
 namespace filemanager::platform {
 
 namespace {

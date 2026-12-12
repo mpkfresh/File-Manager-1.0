@@ -1,7 +1,6 @@
 #pragma once
 
 #include <QMainWindow>
-#include <QHash>
 #include <QMap>
 #include <QPointer>
 #include <QStringList>
@@ -166,7 +165,6 @@ private:
     filemanager::files::OperationJournal* operationJournal_ = nullptr;
     QTimer* journalSyncTimer_ = nullptr;
     bool journalSaveWarningShown_ = false;
-    QHash<quint64, QString> recoveryRetries_;
     filemanager::files::SessionUndoStack sessionUndo_;
     QPointer<QPushButton> batchRenameUndoPrompt_;
     filemanager::preview::PreviewController* previewController_ = nullptr;

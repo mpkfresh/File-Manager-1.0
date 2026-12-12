@@ -77,7 +77,7 @@ FirstLaunchIntegrationDialog::FirstLaunchIntegrationDialog(
     auto* content = new QWidget(scroll);
     auto* body = new QVBoxLayout(content);
     body->setSpacing(9);
-    body->addWidget(explanation("Select either choice, or keep Windows as it is.", this));
+    body->addWidget(explanation("Select one or both choices, or keep Windows as it is.", this));
 
     folders_ = new QCheckBox("Open folders and drives in File Manager", this);
     folders_->setObjectName("FirstLaunchFolders");

@@ -14,4 +14,8 @@ QString folderRoutingCommand(const QString& executable);
 FolderRoutingStatus folderRoutingStatus(const QString& executable, const QString& fixtureRoot = {});
 FolderRoutingResult setFolderRouting(bool enabled, const QString& executable,
     const QString& fixtureRoot = {});
+// Restore prior defaults while retaining this installation's separate folder
+// command, which can share shell parents created by default routing.
+FolderRoutingResult restoreFolderRoutingKeepingCommand(
+    const QString& executable, const QString& fixtureRoot = {});
 } // namespace filemanager::platform

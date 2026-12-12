@@ -79,6 +79,7 @@ TagEditorDialog::TagEditorDialog(QStringList selectedPaths, QWidget* parent,
     scope->setObjectName("TagEditorScope");
     scope->setAccessibleName("Files selected for tag edit");
     scope->setReadOnly(true);
+    scope->setTabChangesFocus(true);
     QStringList visible;
     for (qsizetype index = 0; index < selectedPaths_.size()
             && index < MaximumVisibleRows; ++index) {
@@ -95,6 +96,7 @@ TagEditorDialog::TagEditorDialog(QStringList selectedPaths, QWidget* parent,
     currentTags_->setObjectName("TagEditorCurrentTags");
     currentTags_->setAccessibleName("Current tags and file status");
     currentTags_->setReadOnly(true);
+    currentTags_->setTabChangesFocus(true);
     currentTags_->setPlainText("Choose Show current tags to inspect the selected files.");
     currentTags_->setMinimumHeight(130);
     layout->addWidget(currentTags_);
@@ -103,6 +105,7 @@ TagEditorDialog::TagEditorDialog(QStringList selectedPaths, QWidget* parent,
     tags_->setObjectName("TagEditorLabels");
     tags_->setAccessibleName("Tag labels, one per line");
     tags_->setPlaceholderText("Books\nReading\nTo review");
+    tags_->setTabChangesFocus(true);
     tags_->setMinimumHeight(85);
     layout->addWidget(tags_);
 

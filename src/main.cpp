@@ -133,8 +133,12 @@ int main(int argc, char** argv)
             + instanceError);
         return 65;
     }
-    if (role == filemanager::platform::SingleInstanceCoordinator::Role::Error)
-        qWarning("Single-instance coordination failed: %s", qPrintable(instanceError));
+    if (role == filemanager::platform::SingleInstanceCoordinator::Role::Error) {
+        QMessageBox::warning(nullptr, "Could not open File Manager",
+            "File Manager could not coordinate with the existing instance. Close it and try again.\n\n"
+            + instanceError);
+        return 65;
+    }
 
     QString initialLocation;
     if (foldersOnly) {

@@ -59,8 +59,14 @@ QString writableFixedVolumeTemplate(quint64 excludedVolumeSerial)
                 || available.QuadPart < 64ULL * 1024 * 1024)
             continue;
         DWORD serial = 0;
-        if (!GetVolumeInformationW(root, nullptr, 0, &serial, nullptr, nullptr, nullptr, 0)
-                || serial == excludedVolumeSerial)
+        DWORD fileSystemFlags = 0;
+        wchar_t fileSystemName[MAX_PATH]{};
+        if (!GetVolumeInformationW(root, nullptr, 0, &serial, nullptr,
+                &fileSystemFlags, fileSystemName, MAX_PATH)
+                || serial == excludedVolumeSerial
+                || QString::fromWCharArray(fileSystemName).compare(
+                    QStringLiteral("NTFS"), Qt::CaseInsensitive) != 0
+                || !(fileSystemFlags & FILE_NAMED_STREAMS))
             continue;
         return QDir::fromNativeSeparators(QString::fromWCharArray(root))
             + QStringLiteral("FileManagerCrossVolume-XXXXXX");
@@ -89,6 +95,10 @@ bool runGuardedCrossVolumeTests()
 #ifdef Q_OS_WIN
     const QString sourceTemplate = destinationIdentity.valid
         ? writableFixedVolumeTemplate(destinationIdentity.volumeSerial) : QString{};
+    check(!sourceTemplate.isEmpty(),
+        "find a second writable NTFS volume with named streams");
+    if (sourceTemplate.isEmpty())
+        return false;
     auto sourceFixture = std::make_unique<QTemporaryDir>(sourceTemplate);
 #else
     auto sourceFixture = std::make_unique<QTemporaryDir>();

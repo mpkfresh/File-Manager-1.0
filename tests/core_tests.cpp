@@ -442,8 +442,10 @@ int main(int argc, char** argv)
                 == QStringLiteral("Copy completed.")
             && filemanager::ui::transferFinishedAnnouncement(true, true, 0)
                 == QStringLiteral("Move cancelled.")
+            && filemanager::ui::transferFinishedAnnouncement(false, false, 1)
+                .contains(QStringLiteral("1 item failed and needs attention."))
             && filemanager::ui::transferFinishedAnnouncement(false, false, 2)
-                .contains(QStringLiteral("2 item failure")),
+                .contains(QStringLiteral("2 items failed and need attention.")),
         "Transfer completion announcements should distinguish success, cancellation and failure");
 
     using filemanager::files::validateWindowsName;

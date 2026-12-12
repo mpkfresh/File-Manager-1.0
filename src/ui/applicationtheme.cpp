@@ -94,6 +94,7 @@ void applyApplicationTheme(QApplication& application)
         QToolBar::separator { background:#2a2c34; width:1px; margin:5px 7px; }
         QToolButton, QPushButton { background:transparent; border:1px solid transparent; border-radius:6px; padding:%2px 8px; }
         QStatusBar QPushButton { padding:3px 8px; }
+        QStatusBar QPushButton:focus { background:#242630; border-color:#aeb8ff; }
         QCheckBox::indicator, QRadioButton::indicator { width:%7px; height:%7px; }
         QCheckBox::indicator:unchecked { background:#1a1d26; border:1px solid #777b87; border-radius:3px; }
         QRadioButton::indicator:unchecked { background:#1a1d26; border:1px solid #777b87; border-radius:12px; }

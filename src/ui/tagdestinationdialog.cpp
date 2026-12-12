@@ -115,6 +115,7 @@ TagDestinationDialog::TagDestinationDialog(QStringList selectedPaths, QWidget* p
     result_->setObjectName("TagDestinationResult");
     result_->setAccessibleName("Resolved destination mappings and skipped files");
     result_->setReadOnly(true);
+    result_->setTabChangesFocus(true);
     result_->setMinimumHeight(125);
     result_->setPlainText("A resolved review will list exact mappings, skipped files and metadata limits here.");
     layout->addWidget(result_);

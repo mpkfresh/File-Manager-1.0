@@ -20,18 +20,27 @@ function Assert-FileManagerPayloadPaths {
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Paths,
         [string]$ProductVersion = '0.9.5')
-    $expected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $comparison = if ([Version]$ProductVersion -ge [Version]'1.0.0') {
+        [StringComparer]::Ordinal
+    } else { [StringComparer]::OrdinalIgnoreCase }
+    $expected = [Collections.Generic.HashSet[string]]::new($comparison)
+    $expectedInsensitive = [Collections.Generic.HashSet[string]]::new(
+        [StringComparer]::OrdinalIgnoreCase)
     foreach ($path in Get-FileManagerPayloadPaths -ProductVersion $ProductVersion) {
-        if (-not $expected.Add($path)) { throw "Duplicate release inventory entry: $path" }
+        if (-not $expectedInsensitive.Add($path)) { throw "Duplicate release inventory entry: $path" }
+        [void]$expected.Add($path)
     }
-    $actual = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $actual = [Collections.Generic.HashSet[string]]::new($comparison)
+    $actualInsensitive = [Collections.Generic.HashSet[string]]::new(
+        [StringComparer]::OrdinalIgnoreCase)
     foreach ($path in $Paths) {
         $relative = $path.Replace('\', '/')
         if ([string]::IsNullOrWhiteSpace($relative) -or $relative.StartsWith('/') -or
                 $relative -match '[:\x00]|(^|/)\.{1,2}(/|$)|//|/$') {
             throw "Invalid release payload path: $path"
         }
-        if (-not $actual.Add($relative)) { throw "Duplicate release payload path: $path" }
+        if (-not $actualInsensitive.Add($relative)) { throw "Duplicate release payload path: $path" }
+        [void]$actual.Add($relative)
     }
     $missing = @($expected | Where-Object { -not $actual.Contains($_) } | Sort-Object)
     $unexpected = @($actual | Where-Object { -not $expected.Contains($_) } | Sort-Object)

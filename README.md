@@ -1,10 +1,10 @@
 # File Manager
 
 File Manager 1.0 is a Windows file manager written in C++20 and Qt 6. Its
-checked-in identity is version 1.0.0 by Kiatami. The
-[Releases page](https://github.com/mpkfresh/File-Manager-1.0/releases)
-identifies supported downloads and their SHA-256 values. The 1.0 MSI and
-portable ZIP are intentionally unsigned.
+checked-in identity is version 1.0.0 by Kiatami. Once 1.0 is approved for
+publication, its [Releases page](https://github.com/mpkfresh/File-Manager-1.0/releases)
+will identify the downloads and their SHA-256 values. The planned 1.0 MSI
+and portable ZIP are intentionally unsigned.
 
 It provides tabs, split panels, local and direct UNC browsing, file operations
 with preview and supported session Undo, on-demand search, previews, favorites,
@@ -22,8 +22,8 @@ open-source Qt 6.11.2 MSVC x64 kit. The checked-in preset expects Qt at
 `-DCMAKE_PREFIX_PATH="D:/path/to/Qt/6.11.2/msvc2022_64"` to the configure
 command; that command-line value overrides the preset's cache value.
 Qt 6.11.2 is the selected input for the 1.0 source build. The 1.0 release
-plan accepts its known JSON-parser and HTTP/2 crash risks, discloses them on
-the release page, and schedules a later fixed-Qt update.
+plan accepts its known JSON-parser and HTTP/2 crash risks. The release notes
+must disclose them; a later update is planned for a fixed Qt build.
 The first configure fetches the exact minizip-ng and zlib-ng revisions pinned
 in `CMakeLists.txt`. An offline build can supply these source trees through
 CMake's `FETCHCONTENT_SOURCE_DIR_*` variables. Those overrides must still
@@ -79,5 +79,6 @@ gate in an interactive Windows user session, since a restricted sandbox
 cannot exercise every Windows API. Clean-machine installed acceptance is
 also required before 1.0.
 
-Download supported packages from the [Releases page](https://github.com/mpkfresh/File-Manager-1.0/releases).
+When published, download the approved 1.0 packages from the
+[Releases page](https://github.com/mpkfresh/File-Manager-1.0/releases).
 Source checkouts are not official binary downloads.

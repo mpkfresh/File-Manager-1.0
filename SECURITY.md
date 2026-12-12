@@ -1,11 +1,13 @@
 # Security policy
 
-The project's [GitHub Releases page](https://github.com/mpkfresh/File-Manager-1.0/releases)
-identifies supported File Manager downloads. Source checkouts and unsigned
-review artifacts are development materials, not supported releases. File
-Manager 1.0's MSI and portable ZIP are unsigned: they do not cryptographically
-verify a publisher. Compare their SHA-256 values with the official release
-page. Private vulnerability reporting is enabled for this public repository.
+When a release is approved, the project's
+[GitHub Releases page](https://github.com/mpkfresh/File-Manager-1.0/releases)
+will identify supported File Manager downloads. Source checkouts and unsigned
+review artifacts are development materials, not supported releases. The
+planned 1.0 MSI and portable ZIP are unsigned: they will not cryptographically
+verify a publisher. Once published, compare their SHA-256 values with the
+official release page. Private vulnerability reporting is enabled for this
+public repository.
 
 The [Code signing policy](https://github.com/mpkfresh/File-Manager-1.0/blob/main/CODE_SIGNING_POLICY.md)
 names the source, review and signing roles for any future signed release.

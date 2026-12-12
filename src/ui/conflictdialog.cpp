@@ -50,9 +50,11 @@ QWidget* itemCard(const QString& heading, const ConflictItemInfo& item, QWidget*
             text->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
             text->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
             text->setFrameShape(QFrame::NoFrame);
-            text->setStyleSheet("QPlainTextEdit { background:transparent; border:0; padding:0; }");
+            text->setStyleSheet("QPlainTextEdit { background:transparent; border:2px solid transparent; padding:0; } "
+                "QPlainTextEdit:focus { border-color:palette(highlight); background:palette(base); }");
             text->setMinimumWidth(0);
             text->setFixedHeight(2 * text->fontMetrics().lineSpacing() + 8);
+            text->setObjectName(heading + label + QStringLiteral("Value"));
             text->setAccessibleName(heading + " " + label.toLower());
             text->setToolTip(value);
             valueWidget = text;

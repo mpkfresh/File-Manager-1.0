@@ -164,7 +164,9 @@ FileSearchDialog::FileSearchDialog(const QString& initialRoot,
     state_->clearSavedSearches->setObjectName("ClearSavedSearches");
     state_->query->setObjectName("FileSearchQuery");
     state_->query->setPlaceholderText("Fuzzy file name");
-    state_->historyCompleter = new QCompleter(state_->history->entries(), state_->query);
+    // AQS temporarily removes this completer from the line edit. Keep it owned
+    // by the dialog so QLineEdit::setCompleter(nullptr) does not delete it.
+    state_->historyCompleter = new QCompleter(state_->history->entries(), this);
     state_->historyCompleter->setObjectName("FileSearchHistoryCompleter");
     state_->historyCompleter->setCaseSensitivity(Qt::CaseInsensitive);
     state_->historyCompleter->setFilterMode(Qt::MatchContains);

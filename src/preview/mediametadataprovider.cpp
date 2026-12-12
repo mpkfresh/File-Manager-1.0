@@ -18,7 +18,7 @@ namespace {
 bool isSupportedMedia(const QString& suffix)
 {
     static const QSet<QString> supported = {
-        "aac", "flac", "m4a", "m4v", "mkv", "mov", "mp3", "mp4", "ogg",
+        "aac", "flac", "m4a", "m4b", "m4v", "mkv", "mov", "mp3", "mp4", "ogg",
         "opus", "wav", "webm", "wma", "wmv"};
     return supported.contains(suffix.toLower());
 }

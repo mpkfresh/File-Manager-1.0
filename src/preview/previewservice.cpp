@@ -273,7 +273,7 @@ PreviewData PreviewService::load(const QString& path) const
         }
         const QByteArray bytes = file.read(MaximumTextBytes + 1);
         result.kind = PreviewKind::Text;
-        result.text = QString::fromUtf8(bytes.first(MaximumTextBytes));
+        result.text = QString::fromUtf8(bytes.left(MaximumTextBytes));
         if (bytes.size() > MaximumTextBytes)
             result.text += "\n\n— Preview truncated at 128 KB —";
         return result;
@@ -323,7 +323,7 @@ PreviewData PreviewService::load(QIODevice* source, const QString& fileName, qin
     if (mime.name().startsWith("text/") || isTextExtension(suffix)) {
         const QByteArray bytes = source->read(MaximumTextBytes + 1);
         result.kind = PreviewKind::Text;
-        result.text = QString::fromUtf8(bytes.first(MaximumTextBytes));
+        result.text = QString::fromUtf8(bytes.left(MaximumTextBytes));
         if (bytes.size() > MaximumTextBytes) result.text += "\n\n— Preview truncated at 128 KB —";
         return result;
     }

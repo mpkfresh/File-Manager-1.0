@@ -15,6 +15,13 @@
 
 #include <algorithm>
 
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 namespace filemanager::platform {
 namespace {
 
@@ -22,6 +29,40 @@ constexpr qsizetype HeaderBytes = sizeof(quint32);
 constexpr qsizetype MaximumPayloadBytes = 256 * 1024;
 constexpr qsizetype MaximumForwardedPaths = 512;
 constexpr char Acknowledged = '\x06';
+
+QString userScopedServerName(QString serverName)
+{
+#ifdef Q_OS_WIN
+    // Named-pipe names are machine-wide. Separate users must not contend for
+    // one endpoint even though each user's QLockFile is in a separate Temp.
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return {};
+    DWORD bytes = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
+    if (bytes < sizeof(TOKEN_USER) || bytes > 4096) {
+        CloseHandle(token);
+        return {};
+    }
+    QByteArray buffer(static_cast<qsizetype>(bytes), Qt::Uninitialized);
+    const bool read = GetTokenInformation(token, TokenUser, buffer.data(), bytes, &bytes);
+    CloseHandle(token);
+    if (!read)
+        return {};
+    const auto* user = reinterpret_cast<const TOKEN_USER*>(buffer.constData());
+    if (!IsValidSid(user->User.Sid))
+        return {};
+    const DWORD sidBytes = GetLengthSid(user->User.Sid);
+    if (sidBytes == 0)
+        return {};
+    const QByteArray sid(reinterpret_cast<const char*>(user->User.Sid),
+        static_cast<qsizetype>(sidBytes));
+    const QByteArray digest = QCryptographicHash::hash(sid, QCryptographicHash::Sha256).toHex();
+    return serverName + QLatin1Char('.') + QString::fromLatin1(digest.first(32));
+#else
+    return serverName;
+#endif
+}
 
 QByteArray encodePaths(const QStringList& paths, bool foldersOnly)
 {
@@ -81,7 +122,8 @@ QString lockPath(const QString& serverName)
 } // namespace
 
 SingleInstanceCoordinator::SingleInstanceCoordinator(QString serverName, QObject* parent)
-    : QObject(parent), serverName_(std::move(serverName)), instanceLock_(lockPath(serverName_)),
+    : QObject(parent), serverName_(userScopedServerName(std::move(serverName))),
+      instanceLock_(lockPath(serverName_)),
       server_(new QLocalServer(this))
 {
     server_->setSocketOptions(QLocalServer::UserAccessOption);
@@ -92,6 +134,11 @@ SingleInstanceCoordinator::SingleInstanceCoordinator(QString serverName, QObject
 SingleInstanceCoordinator::Role SingleInstanceCoordinator::startOrForward(
     const QStringList& paths, QString* error, bool foldersOnly)
 {
+    if (serverName_.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("Could not identify the current Windows user for local routing.");
+        return Role::Error;
+    }
     if (instanceLock_.tryLock(0)) {
         QLocalServer::removeServer(serverName_);
         if (server_->listen(serverName_))

@@ -83,6 +83,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDirIterator>
+#include <QHash>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
@@ -343,26 +344,6 @@ MainWindow::MainWindow(const QString& initialLocation, StartupTimings* timings)
                     before, after, false});
             }
             followCommittedFileLabels(this, changes);
-        });
-    connect(transferQueue_, &filemanager::files::TransferQueue::jobFinished, this,
-        [this](quint64 jobId, bool cancelled, const QStringList& errors) {
-            const auto retry = recoveryRetries_.find(jobId);
-            if (retry == recoveryRetries_.end())
-                return;
-            const QString interruptedId = retry.value();
-            recoveryRetries_.erase(retry);
-            if (cancelled || !errors.isEmpty()) {
-                statusBar()->showMessage(
-                    "Recovery retry did not complete; the interrupted reminder was retained.",
-                    10000);
-                return;
-            }
-            QString error;
-            if (!operationJournal_->dismissInterrupted({interruptedId}, &error))
-                statusBar()->showMessage("Retry completed, but the recovery reminder could not be "
-                    "dismissed: " + error, 10000);
-            else
-                statusBar()->showMessage("Recovery retry completed successfully.", 7000);
         });
     profiler.finish("window_services");
     createCommands();
@@ -993,6 +974,7 @@ void MainWindow::buildUi(StartupTimings* timings)
     previewMeta_->setWordWrap(true);
     pv->addWidget(previewMeta_);
     previewImage_ = new QLabel(preview_);
+    previewImage_->setObjectName("PreviewImage");
     previewImage_->setAlignment(Qt::AlignCenter);
     previewImage_->setMinimumHeight(200);
     previewImage_->setScaledContents(false);
@@ -1464,7 +1446,12 @@ void MainWindow::cycleFocusRegion(bool backwards)
     const int next = current < 0
         ? (backwards ? regions.size() - 1 : 0)
         : (current + (backwards ? regions.size() - 1 : 1)) % regions.size();
-    regions.at(next)->setFocus(Qt::ShortcutFocusReason);
+    QWidget* target = regions.at(next);
+    if (target == statusBar() && batchRenameUndoPrompt_
+            && batchRenameUndoPrompt_->isVisible() && batchRenameUndoPrompt_->isEnabled()) {
+        target = batchRenameUndoPrompt_;
+    }
+    target->setFocus(Qt::ShortcutFocusReason);
 }
 
 void MainWindow::openInitialPaths(const QStringList& paths)
@@ -1508,8 +1495,9 @@ void MainWindow::openInitialPaths(const QStringList& paths)
 
     if (!rejected.isEmpty()) {
         statusBar()->showMessage(
-            tr("Could not open %1 path(s): %2")
-                .arg(rejected.size()).arg(rejected.first()),
+            tr("Could not open %1: %2")
+                .arg(filemanager::ui::localizedCount(rejected.size(), "path", "paths"))
+                .arg(rejected.first()),
             10000);
     }
 }
@@ -1608,6 +1596,8 @@ void MainWindow::connectPane(FilePane* pane)
                 syncLocationCommands();
             });
     connect(pane, &FilePane::pathChanged, this, [this, pane](const QString& path) {
+        if (pane == active_)
+            updatePreview({});
         updateStatus();
         recordRecentLocation(path);
         syncLocationCommands();
@@ -2391,7 +2381,8 @@ void MainWindow::showNetworkBrowser()
                     ? QStyle::SP_DirIcon : QStyle::SP_DriveNetIcon));
             }
             status->setText(error.isEmpty()
-                ? QString("Found %1 network resource(s).").arg(found.size()) : error);
+                ? QString("Found %1.").arg(filemanager::ui::localizedCount(
+                    found.size(), "network resource", "network resources")) : error);
             scan->setEnabled(true);
             cancel->setEnabled(false);
         });
@@ -2517,9 +2508,15 @@ void MainWindow::refreshStorageLocations()
 FilePane* MainWindow::otherPane() const { return workspace_->adjacentPane(); }
 void MainWindow::updatePreview(const QString& path)
 {
-    previewImage_->clear();
+    const bool empty = path.isEmpty();
+    if (empty) {
+        previewImage_->setPixmap(filemanager::ui::BrandIdentity::logo(
+            QSize(220, 220), previewImage_->devicePixelRatioF()));
+    } else {
+        previewImage_->clear();
+    }
     previewText_->clear();
-    previewTitle_->setText(path.isEmpty() ? "Select a file" : "Loading preview...");
+    previewTitle_->setText(empty ? "Select a file" : "Loading preview...");
     previewMeta_->clear();
     previewPath_ = path;
     previewBaseMetadata_.clear();
@@ -3476,8 +3473,10 @@ bool MainWindow::copyShellItemsToFolder(
     }
     if (!failures.isEmpty()) {
         QMessageBox::warning(parent, "Windows item copy incomplete",
-            QStringLiteral("%1 of %2 item(s) could not be copied:\n%3")
-                .arg(failures.size()).arg(items.size()).arg(failures.join('\n')));
+            QStringLiteral("Could not copy %1 of %2:\n%3")
+                .arg(filemanager::ui::localizedCount(failures.size(), "item", "items"))
+                .arg(filemanager::ui::localizedCount(items.size(), "item", "items"))
+                .arg(failures.join('\n')));
         return false;
     }
     statusBar()->showMessage(QStringLiteral("Copied %1 from the Windows namespace")
@@ -4132,9 +4131,10 @@ void MainWindow::showInterruptedOperations()
     dialog.resize(820, 480);
     auto* layout = new QVBoxLayout(&dialog);
     auto* explanation = new QLabel(
-        QStringLiteral("%1 operation(s) stopped before File Manager could verify their final "
-            "state. Inspect both locations before retrying. Reviewing a record only removes its "
-            "encrypted recovery reminder; it never changes files.").arg(interrupted.size()),
+        QStringLiteral("%1 stopped before File Manager could verify the final state. "
+            "Inspect both locations before retrying. Reviewing a record only removes its "
+            "encrypted recovery reminder; it never changes files.")
+            .arg(filemanager::ui::localizedCount(interrupted.size(), "operation", "operations")),
         &dialog);
     explanation->setWordWrap(true);
     layout->addWidget(explanation);
@@ -4260,21 +4260,37 @@ void MainWindow::showInterruptedOperations()
             return;
         }
         const QString message = QStringLiteral(
-            "Queue this %1 again as a new operation with %2 currently available source(s)?\n\n"
-            "All preflight checks will run again. Existing destinations will raise conflict "
-            "prompts and will never be overwritten automatically.%3")
+            "Retry this %1 as a new operation using %2?\n\n"
+            "File Manager will check the operation again. If a destination already exists, "
+            "you will choose how to handle the conflict; nothing will be overwritten automatically.%3")
             .arg(request->operation == filemanager::files::TransferOperation::Move
                     ? QStringLiteral("move") : QStringLiteral("copy"))
-            .arg(request->sources.size())
+            .arg(filemanager::ui::localizedCount(request->sources.size(),
+                "available source", "available sources"))
             .arg(unavailable.isEmpty() ? QString()
-                : QStringLiteral("\n\n%1 unavailable source(s) will not be queued.")
-                    .arg(unavailable.size()));
+                : QStringLiteral("\n\n%1 will not be queued.")
+                    .arg(filemanager::ui::localizedCount(unavailable.size(),
+                        "unavailable source", "unavailable sources")));
         if (QMessageBox::question(&dialog, "Retry interrupted operation", message,
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
             return;
         const QString interruptedId = record->id;
-        const quint64 retryJob = transferQueue_->enqueue(*request);
-        recoveryRetries_.insert(retryJob, interruptedId);
+        startTransfer(request->sources, request->destinationDirectory,
+            request->operation == filemanager::files::TransferOperation::Move, false,
+            [this, interruptedId](bool succeeded) {
+                if (!succeeded) {
+                    statusBar()->showMessage(
+                        "Recovery retry did not complete; the interrupted reminder was retained.",
+                        10000);
+                    return;
+                }
+                QString error;
+                if (!operationJournal_->dismissInterrupted({interruptedId}, &error))
+                    statusBar()->showMessage("Retry completed, but the recovery reminder could "
+                        "not be dismissed: " + error, 10000);
+                else
+                    statusBar()->showMessage("Recovery retry completed successfully.", 7000);
+            });
         dialog.accept();
         statusBar()->showMessage("Recovery retry queued as a new operation.", 7000);
     });

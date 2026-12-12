@@ -12,6 +12,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <vector>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -112,6 +113,25 @@ struct RootWatch {
             && finalPath(current) == identity;
         CloseHandle(current);
         return same;
+    }
+    void cancel()
+    {
+        if (pending)
+            CancelIoEx(directory, &operation);
+    }
+    bool cancellationComplete()
+    {
+        if (!pending)
+            return true;
+        if (WaitForSingleObject(event, 0) != WAIT_OBJECT_0)
+            return false;
+        DWORD bytes = 0;
+        if (!GetOverlappedResult(directory, &operation, &bytes, FALSE)
+                && GetLastError() == ERROR_IO_INCOMPLETE)
+            return false;
+        pending = false;
+        SecureZeroMemory(buffer.data(), buffer.size());
+        return true;
     }
     ~RootWatch()
     {
@@ -223,12 +243,27 @@ int runDirectoryWatchHost()
         return 31;
     Listings listings;
     std::map<QString, std::unique_ptr<RootWatch>> roots;
+    std::vector<std::unique_ptr<RootWatch>> retiring;
+    auto retire = [&](auto iterator) {
+        auto watch = std::move(iterator->second);
+        auto next = roots.erase(iterator);
+        watch->cancel();
+        retiring.push_back(std::move(watch));
+        return next;
+    };
     QByteArray pending;
     ULONGLONG flushed = GetTickCount64();
     ULONGLONG heartbeat = 0;
     ULONGLONG identityCheck = GetTickCount64();
     bool topologyChanged = false;
     while (true) {
+        std::erase_if(retiring, [](const auto& watch) {
+            return watch->cancellationComplete();
+        });
+        // A driver that never completes cancellation must not grow helper
+        // memory without bound. The GUI watchdog can terminate this helper.
+        if (retiring.size() > 512)
+            return 45;
         DWORD available = 0;
         if (!PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr))
             return GetLastError() == ERROR_BROKEN_PIPE ? 0 : 34;
@@ -299,7 +334,7 @@ int runDirectoryWatchHost()
             // Release obsolete descendant handles before installing broader coverage.
             for (auto iterator = roots.begin(); iterator != roots.end();) {
                 if (!desired.contains(iterator->first))
-                    iterator = roots.erase(iterator);
+                    iterator = retire(iterator);
                 else
                     ++iterator;
             }
@@ -368,7 +403,7 @@ int runDirectoryWatchHost()
                         ++item;
                     }
                 }
-                iterator = roots.erase(iterator);
+                iterator = retire(iterator);
             } else {
                 ++iterator;
             }

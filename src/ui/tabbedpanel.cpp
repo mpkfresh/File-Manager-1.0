@@ -161,6 +161,7 @@ TabbedPanel::TabbedPanel(const QString& initialPath, QWidget* parent, bool creat
         "Open folder tabs; use the arrow keys to choose a tab");
     tabBar->setFocusPolicy(Qt::StrongFocus);
     tabs_->setDocumentMode(true);
+    tabBar->setDrawBase(false);
     tabs_->setMovable(true);
     tabs_->setTabsClosable(false);
     tabs_->tabBar()->setElideMode(Qt::ElideMiddle);

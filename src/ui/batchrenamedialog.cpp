@@ -195,6 +195,7 @@ BatchRenameDialog::BatchRenameDialog(const QStringList& paths, QWidget* parent)
     names_->setObjectName("RenameNames");
     names_->setAccessibleName("Replacement names, one per line");
     names_->setPlaceholderText("The Beginning\nA New Arrival\nThe Journey");
+    names_->setTabChangesFocus(true);
     names_->setMinimumHeight(80);
     names_->setMaximumHeight(120);
     listLayout->addWidget(names_);

@@ -35,6 +35,7 @@ bool editRuleFields(QWidget* parent, tags::DestinationRule* rule)
     labels->setObjectName("TagRuleLabels");
     labels->setAccessibleName("Required tags, one per line");
     labels->setPlaceholderText("Books\nTo file");
+    labels->setTabChangesFocus(true);
     labels->setPlainText(rule->requiredTags.join('\n'));
     labels->setMinimumHeight(105);
     form->addRow("Required tags, one per line:", labels);
