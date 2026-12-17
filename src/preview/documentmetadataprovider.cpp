@@ -198,8 +198,16 @@ DocumentMetadata readOfficeMetadata(QIODevice* source, qint64 sourceSize)
 std::optional<DocumentMetadata> isolatedMetadata(const QString& path,
     const std::atomic_bool* cancelled = nullptr)
 {
-    const auto helper = runSandboxedPreviewHost(path, QStringLiteral("document-metadata"),
+    auto helper = runSandboxedPreviewHost(path, QStringLiteral("document-metadata"),
         6000, 128 * 1024, {}, cancelled);
+    // A fresh Windows profile can spend the first helper deadline loading its
+    // runtime. Retry only that bounded timeout, with the same sandbox policy.
+    if (!helper.success
+            && helper.error == QStringLiteral("The isolated preview helper timed out.")
+            && !(cancelled && cancelled->load(std::memory_order_relaxed))) {
+        helper = runSandboxedPreviewHost(path, QStringLiteral("document-metadata"),
+            6000, 128 * 1024, {}, cancelled);
+    }
     if (!helper.success || !helper.sandboxed || !helper.jobRestricted)
         return std::nullopt;
     QJsonParseError parseError;
