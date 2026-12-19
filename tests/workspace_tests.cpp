@@ -950,6 +950,43 @@ int runGuardedBatchRenameInterruptionFixture(const QString& root);
 bool runGuardedDirectoryTests();
 bool runGuardedCrossVolumeTests();
 
+bool runConflictThumbnailBoundaryTests()
+{
+    QTemporaryDir root;
+    if (!expect(root.isValid(), "Conflict thumbnail fixture directory should be available."))
+        return false;
+
+    const QByteArray svg = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><defs><filter id="blur"><feGaussianBlur stdDeviation="1"/></filter></defs><rect width="80" height="60" fill="green" filter="url(#blur)"/></svg>)SVG";
+    bool passed = true;
+    for (const QString& name : {QStringLiteral("conflict.svg"),
+             QStringLiteral("conflict.svgz"), QStringLiteral("disguised.png")}) {
+        const QString path = root.filePath(name);
+        QFile source(path);
+        const bool written = source.open(QIODevice::WriteOnly)
+            && source.write(svg) == svg.size();
+        source.close();
+        passed &= expect(written, "An SVG conflict thumbnail fixture should be written.");
+        if (!written)
+            continue;
+        const auto item = filemanager::ui::ConflictDialog::inspect(path);
+        passed &= expect(item.name == name && item.size == svg.size()
+                && item.modified.isValid() && item.preview.isNull(),
+            "An SVG or disguised SVG keeps conflict metadata but has no main-process thumbnail.");
+    }
+
+    const QString rasterPath = root.filePath(QStringLiteral("ordinary.png"));
+    QImage raster(80, 60, QImage::Format_RGB32);
+    raster.fill(Qt::green);
+    passed &= expect(raster.save(rasterPath),
+        "A raster conflict thumbnail fixture should be written.");
+    const auto rasterItem = filemanager::ui::ConflictDialog::inspect(rasterPath);
+    passed &= expect(!rasterItem.preview.isNull()
+            && rasterItem.preview.width() <= filemanager::ui::ConflictDialog::PreviewWidth
+            && rasterItem.preview.height() <= filemanager::ui::ConflictDialog::PreviewHeight,
+        "An ordinary raster conflict thumbnail remains available and bounded.");
+    return passed;
+}
+
 bool runOperationJournalBatchTests()
 {
     QTemporaryDir root;
@@ -1191,6 +1228,15 @@ bool runOperationJournalRecoveryTests()
 
 int main(int argc, char* argv[])
 {
+    const bool traceConflictStartup = argc == 2
+        && std::strcmp(argv[1], "--conflict-thumbnail-only") == 0;
+    const auto traceConflict = [traceConflictStartup](const char* stage) {
+        if (traceConflictStartup) {
+            std::fprintf(stderr, "Conflict thumbnail startup: %s\n", stage);
+            std::fflush(stderr);
+        }
+    };
+    traceConflict("main_entered");
     // Keep helper-mode stdout unchanged. Flush main-run progress so a timeout
     // identifies the last reached phase instead of losing buffered diagnostics.
     const bool* phasePassed = nullptr;
@@ -1203,11 +1249,14 @@ int main(int argc, char* argv[])
     };
     phase("main_entered");
     QTemporaryDir isolatedHome;
+    traceConflict("isolated_home_created");
     phase("isolated_home_created");
     QApplication application(argc, argv);
+    traceConflict("application_ready");
     phase("application_ready");
 #ifdef Q_OS_WIN
     const unsigned initialIconFloatingControl = iconFloatingControl();
+    traceConflict("icon_control_read");
 #endif
     const QStringList arguments = application.arguments();
     if (arguments == QStringList{arguments.constFirst(), "--short-preview-only"}) {
@@ -1352,6 +1401,11 @@ int main(int argc, char* argv[])
         return runM4bHashMetadataTest(arguments.at(2), arguments.at(3)) ? 0 : 1;
     if (arguments == QStringList{arguments.constFirst(), "--folder-routing-only"})
         return runFolderRoutingTests() ? 0 : 1;
+    if (arguments == QStringList{arguments.constFirst(), "--conflict-thumbnail-only"})
+    {
+        traceConflict("fixture_begin");
+        return runConflictThumbnailBoundaryTests() ? 0 : 1;
+    }
     bool passed = expect(isolatedHome.isValid(), "The isolated filesystem-model home should open.");
     phasePassed = &passed;
     passed &= runOperationJournalBatchTests();
@@ -6527,6 +6581,7 @@ int main(int argc, char* argv[])
     passed &= expect(filemanager::ui::ConflictDialog::inspect(malformedConflictPath)
             .preview.isNull(),
         "Conflict comparison safely falls back to metadata for malformed images.");
+    passed &= runConflictThumbnailBoundaryTests();
 
     const QString longTextPath = transferRoot.filePath("large-preview.txt");
     QFile longText(longTextPath);

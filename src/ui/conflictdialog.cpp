@@ -97,7 +97,15 @@ ConflictItemInfo ConflictDialog::inspect(const QString& path)
 
     if (!info.isFile() || info.size() < 0 || info.size() > MaximumPreviewSourceBytes)
         return result;
-    QImageReader reader(path);
+    // QtSvg 6.11.2 can exhaust memory while rendering an untrusted SVG filter.
+    // Conflict thumbnails run in this process; leave SVG to the isolated preview.
+    // Pin the handler to the suffix so an SVG disguised as a raster file cannot
+    // be selected by QImageReader's content-based fallback.
+    const QByteArray format = info.suffix().toLatin1().toLower();
+    if (format.isEmpty() || format == "svg" || format == "svgz")
+        return result;
+    QImageReader reader(path, format);
+    reader.setAutoDetectImageFormat(false);
     reader.setAutoTransform(true);
     const QSize sourceSize = reader.size();
     if (!reader.canRead() || !sourceSize.isValid() || sourceSize.width() <= 0
