@@ -1,4 +1,5 @@
 #include "tvorganizerdialog.h"
+#include "applicationtheme.h"
 
 #include "files/bookorganizer.h"
 #include "files/filenamevalidator.h"
@@ -318,7 +319,7 @@ TvOrganizerDialog::TvOrganizerDialog(const QString& initialDirectory, QWidget* p
     table->setModel(state_->model);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    table->setAlternatingRowColors(true);
+    table->setAlternatingRowColors(!filemanager::ui::applicationHighContrastEnabled());
     table->setWordWrap(false);
     table->setTextElideMode(Qt::ElideMiddle);
     table->verticalHeader()->hide();

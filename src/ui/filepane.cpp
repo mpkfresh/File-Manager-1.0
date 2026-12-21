@@ -643,7 +643,9 @@ FilePane::FilePane(const QString& initialPath, QWidget* parent)
         view_->viewport(), [this] { view_->viewport()->update(); });
     view_->setModel(proxy_);
     view_->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    view_->setAlternatingRowColors(true);
+    // Windows contrast themes can give AlternateBase and Text the same color.
+    // Use the native Base color for every unselected row in that mode.
+    view_->setAlternatingRowColors(!filemanager::ui::applicationHighContrastEnabled());
     view_->setSortingEnabled(true);
     view_->sortByColumn(0, Qt::AscendingOrder);
     view_->setAnimated(filemanager::ui::applicationAnimationsEnabled());

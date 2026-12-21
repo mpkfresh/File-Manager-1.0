@@ -3624,7 +3624,7 @@ void MainWindow::findDuplicateFiles()
     summary->setWordWrap(true);
     auto* tree = new QTreeWidget(&dialog);
     tree->setHeaderLabels({"File", "Size", "SHA-256"});
-    tree->setAlternatingRowColors(true);
+    tree->setAlternatingRowColors(!filemanager::ui::applicationHighContrastEnabled());
     for (int groupIndex = 0; groupIndex < result.groups.size(); ++groupIndex) {
         const auto& group = result.groups[groupIndex];
         auto* parent = new QTreeWidgetItem(tree,
