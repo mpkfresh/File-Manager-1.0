@@ -198,34 +198,34 @@ DocumentMetadata readOfficeMetadata(QIODevice* source, qint64 sourceSize)
 std::optional<DocumentMetadata> isolatedMetadata(const QString& path,
     const std::atomic_bool* cancelled = nullptr)
 {
-    auto helper = runSandboxedPreviewHost(path, QStringLiteral("document-metadata"),
-        6000, 128 * 1024, {}, cancelled);
-    // A fresh Windows profile can spend the first helper deadline loading its
-    // runtime. Retry only that bounded timeout, with the same sandbox policy.
-    if (!helper.success
-            && helper.error == QStringLiteral("The isolated preview helper timed out.")
-            && !(cancelled && cancelled->load(std::memory_order_relaxed))) {
-        helper = runSandboxedPreviewHost(path, QStringLiteral("document-metadata"),
+    // A fresh Windows profile can fail its first helper launch or reply while
+    // the private runtime is being prepared. Allow one more bounded attempt;
+    // both attempts must pass the same sandbox and reply checks.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (cancelled && cancelled->load(std::memory_order_relaxed))
+            return std::nullopt;
+        const auto helper = runSandboxedPreviewHost(path, QStringLiteral("document-metadata"),
             6000, 128 * 1024, {}, cancelled);
+        if (!helper.success || !helper.sandboxed || !helper.jobRestricted)
+            continue;
+        QJsonParseError parseError;
+        const QJsonDocument reply = QJsonDocument::fromJson(helper.standardOutput, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !reply.isObject())
+            continue;
+        const QJsonObject object = reply.object();
+        if (!object.value(QStringLiteral("pageCount")).isDouble()
+                || !object.value(QStringLiteral("title")).isString()
+                || !object.value(QStringLiteral("authors")).isString())
+            continue;
+        const int pageCount = object.value(QStringLiteral("pageCount")).toInt(-1);
+        const QString title = object.value(QStringLiteral("title")).toString();
+        const QString authors = object.value(QStringLiteral("authors")).toString();
+        if (pageCount < 0 || pageCount > 1000000
+                || title.size() > 32768 || authors.size() > 32768)
+            continue;
+        return DocumentMetadata{pageCount, title, authors};
     }
-    if (!helper.success || !helper.sandboxed || !helper.jobRestricted)
-        return std::nullopt;
-    QJsonParseError parseError;
-    const QJsonDocument reply = QJsonDocument::fromJson(helper.standardOutput, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !reply.isObject())
-        return std::nullopt;
-    const QJsonObject object = reply.object();
-    if (!object.value(QStringLiteral("pageCount")).isDouble()
-            || !object.value(QStringLiteral("title")).isString()
-            || !object.value(QStringLiteral("authors")).isString())
-        return std::nullopt;
-    const int pageCount = object.value(QStringLiteral("pageCount")).toInt(-1);
-    const QString title = object.value(QStringLiteral("title")).toString();
-    const QString authors = object.value(QStringLiteral("authors")).toString();
-    if (pageCount < 0 || pageCount > 1000000
-            || title.size() > 32768 || authors.size() > 32768)
-        return std::nullopt;
-    return DocumentMetadata{pageCount, title, authors};
+    return std::nullopt;
 }
 
 } // namespace
