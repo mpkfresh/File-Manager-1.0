@@ -53,7 +53,10 @@ QWidget* itemCard(const QString& heading, const ConflictItemInfo& item, QWidget*
             text->setStyleSheet("QPlainTextEdit { background:transparent; border:2px solid transparent; padding:0; } "
                 "QPlainTextEdit:focus { border-color:palette(highlight); background:palette(base); }");
             text->setMinimumWidth(0);
-            text->setFixedHeight(2 * text->fontMetrics().lineSpacing() + 8);
+            // Locations need room for the full path in the usual conflict case.
+            // Keep scrolling available for unusually deep paths.
+            const int visibleLines = label == "Location" ? 7 : 2;
+            text->setFixedHeight(visibleLines * text->fontMetrics().lineSpacing() + 8);
             text->setObjectName(heading + label + QStringLiteral("Value"));
             text->setAccessibleName(heading + " " + label.toLower());
             text->setToolTip(value);

@@ -1589,8 +1589,15 @@ int main(int argc, char* argv[])
     }
     if (application.arguments().contains("--conflict-layout-only")) {
         QTemporaryDir fixture;
-        const QString source = fixture.filePath("source-example.txt");
-        const QString destination = fixture.filePath("destination-example.txt");
+        const QString source = fixture.filePath(
+            "V218AquaticTransfer/source/0-occupied.txt");
+        const QString destination = fixture.filePath(
+            "V218AquaticTransfer/destination/0-occupied.txt");
+        passed &= expect(fixture.isValid()
+                && QDir().mkpath(QFileInfo(source).absolutePath())
+                && QDir().mkpath(QFileInfo(destination).absolutePath()),
+            "Create long-path conflict layout folders.");
+        if (!passed) return 1;
         QFile sourceFile(source);
         QFile destinationFile(destination);
         passed &= expect(fixture.isValid() && sourceFile.open(QIODevice::WriteOnly)
@@ -1608,6 +1615,12 @@ int main(int argc, char* argv[])
             captured = dialog->objectName() == "TransferConflictDialog"
                 && dialog->grab().save(visualOutputPath("conflict-layout.png"));
             auto* location = dialog->findChild<QPlainTextEdit*>("SourceLocationValue");
+            auto* destinationLocation = dialog->findChild<QPlainTextEdit*>(
+                "DestinationLocationValue");
+            passed &= expect(location && destinationLocation
+                    && location->verticalScrollBar()->maximum() == 0
+                    && destinationLocation->verticalScrollBar()->maximum() == 0,
+                "Representative source and destination paths should be fully visible.");
             if (location) {
                 const QImage unfocused = dialog->grab().toImage();
                 location->setFocus(Qt::TabFocusReason);
