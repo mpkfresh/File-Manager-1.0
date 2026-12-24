@@ -783,8 +783,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Single-instance same-user forwarding check failed.' }
           Write-Output 'Single-instance same-user forwarding passed; raw output stays on the runner.'
           & ctest --test-dir out/build/windows-release-reviewed -C Release `
-            --timeout 180 -R '^FileManagerCoreTests$'
-          if ($LASTEXITCODE) { throw 'Core check failed on the reviewed-media runtime.' }
+            --timeout 180 -R '^(FileManagerCoreTests|FileManagerElevationRetryTests)$'
+          if ($LASTEXITCODE) { throw 'Core or transfer retry check failed on the reviewed-media runtime.' }
           foreach ($case in @(
             @{ name='FileManagerVisualTests'; argument='--invariants-only' },
             @{ name='FileManagerWorkspaceTests'; argument='--cloud-preview-only' },

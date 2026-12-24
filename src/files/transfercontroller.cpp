@@ -52,6 +52,7 @@ struct WorkerContext
     QStringList errors;
     TransferFailureCategory failureCategory = TransferFailureCategory::Unknown;
     quint32 failureNativeCode = 0;
+    bool failureDestinationOccupied = false;
     QElapsedTimer transferTimer;
     TransferController::CopyBackend copyBackend;
 };
@@ -353,12 +354,13 @@ void reportSourceRemoved(WorkerContext& context, const QString& source)
 void reportItemFailure(WorkerContext& context, const QString& source,
     const QString& destination, const QString& error,
     TransferFailureCategory category = TransferFailureCategory::Unknown,
-    quint32 nativeCode = 0)
+    quint32 nativeCode = 0, bool destinationOccupiedAtFailure = false)
 {
     if (!context.controller)
         return;
     const TransferFailure failure{source, destination, error,
-        isRetryableTransferFailure(category), category, nativeCode};
+        isRetryableTransferFailure(category), category, nativeCode,
+        destinationOccupiedAtFailure};
     QMetaObject::invokeMethod(context.controller,
         [guard = context.controller, generation = context.generation, failure] {
             if (guard)
@@ -526,6 +528,9 @@ CopyOutcome copyNode(WorkerContext& context, const QString& source, QString dest
             context.errors.append(copyResult.error + ": " + source);
             context.failureCategory = classifyNativeTransferFailure(copyResult.nativeCode);
             context.failureNativeCode = copyResult.nativeCode;
+            context.failureDestinationOccupied = !destinationWasNew
+                || filemanager::platform::nativePathKind(destination)
+                    != filemanager::platform::NativePathKind::Missing;
         } else {
             context.failureCategory = TransferFailureCategory::Cancelled;
             context.failureNativeCode = copyResult.nativeCode;
@@ -722,6 +727,7 @@ quint64 TransferController::start(TransferRequest request)
             const qsizetype errorCountBefore = context.errors.size();
             context.failureCategory = TransferFailureCategory::Unknown;
             context.failureNativeCode = 0;
+            context.failureDestinationOccupied = false;
             const CopyOutcome outcome = copyNode(context, source, destination, createdPaths);
             if (outcome == CopyOutcome::Failed) {
                 for (const QString& created : createdPaths)
@@ -730,7 +736,8 @@ quint64 TransferController::start(TransferRequest request)
                     const QString error = context.errors.mid(errorCountBefore).join('\n');
                     reportItemFailure(context, source, destination,
                         error.isEmpty() ? QStringLiteral("The item could not be transferred.") : error,
-                        context.failureCategory, context.failureNativeCode);
+                        context.failureCategory, context.failureNativeCode,
+                        context.failureDestinationOccupied);
                 }
                 continue;
             }

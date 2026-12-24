@@ -420,6 +420,21 @@ int main(int argc, char** argv)
         QStringLiteral("Access denied"), true, TransferFailureCategory::PermissionDenied, 5};
     expect(filemanager::files::isElevationEligibleCopy(elevationCopy, {permissionFailure}),
         "Only an explicitly failed copy with permission-denied evidence should be elevation-eligible");
+    QTemporaryDir occupiedElevationDestination;
+    expect(occupiedElevationDestination.isValid(),
+        "The elevated-copy refusal fixture should have a disposable destination");
+    QFile occupiedElevationFile(occupiedElevationDestination.filePath("occupied.txt"));
+    expect(occupiedElevationFile.open(QIODevice::WriteOnly)
+            && occupiedElevationFile.write("retained") == 8,
+        "The elevated-copy refusal fixture should create an occupied destination");
+    occupiedElevationFile.close();
+    auto occupiedFailure = permissionFailure;
+    occupiedFailure.destination = occupiedElevationFile.fileName();
+    occupiedFailure.destinationOccupiedAtFailure =
+        filemanager::platform::nativePathKind(occupiedFailure.destination)
+            != filemanager::platform::NativePathKind::Missing;
+    expect(!filemanager::files::isElevationEligibleCopy(elevationCopy, {occupiedFailure}),
+        "Administrator copy must not be offered for an occupied destination it cannot overwrite");
     auto writeProtectedFailure = permissionFailure;
     writeProtectedFailure.nativeCode = 19;
     expect(!filemanager::files::isElevationEligibleCopy(elevationCopy, {writeProtectedFailure}),

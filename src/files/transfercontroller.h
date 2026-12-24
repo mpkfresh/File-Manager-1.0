@@ -162,6 +162,7 @@ struct TransferFailure
     bool retryable = false;
     TransferFailureCategory category = TransferFailureCategory::Unknown;
     quint32 nativeCode = 0;
+    bool destinationOccupiedAtFailure = false;
 };
 
 inline bool isElevationEligibleCopy(const TransferRequest& request,
@@ -173,7 +174,8 @@ inline bool isElevationEligibleCopy(const TransferRequest& request,
     }
     for (const auto& failure : failures) {
         if (failure.category != TransferFailureCategory::PermissionDenied
-                || (failure.nativeCode != 5 && failure.nativeCode != 1314)) {
+                || (failure.nativeCode != 5 && failure.nativeCode != 1314)
+                || failure.destinationOccupiedAtFailure) {
             return false;
         }
     }
