@@ -525,7 +525,8 @@ CopyOutcome copyNode(WorkerContext& context, const QString& source, QString dest
     }
     if (!copyResult.ok) {
         if (!copyResult.cancelled) {
-            context.errors.append(copyResult.error + ": " + source);
+            context.errors.append(QStringLiteral("%1\nSource: %2\nDestination: %3")
+                .arg(copyResult.error, source, destination));
             context.failureCategory = classifyNativeTransferFailure(copyResult.nativeCode);
             context.failureNativeCode = copyResult.nativeCode;
             context.failureDestinationOccupied = !destinationWasNew

@@ -46,6 +46,7 @@ bool runCase(bool occupied)
     QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
     bool finished = false;
     QList<TransferFailure> failures;
+    QStringList reportedErrors;
     QObject::connect(&controller, &TransferController::conflict, &loop,
         [&controller](quint64 generation, const QString&, const QString&, bool) {
             controller.resolveConflict(generation, ConflictDecision::Replace);
@@ -55,8 +56,9 @@ bool runCase(bool occupied)
             failures.append(failure);
         });
     QObject::connect(&controller, &TransferController::finished, &loop,
-        [&loop, &finished](quint64, bool, const QStringList&) {
+        [&loop, &finished, &reportedErrors](quint64, bool, const QStringList& errors) {
             finished = true;
+            reportedErrors = errors;
             loop.quit();
         });
     const TransferRequest request{{source}, destinationDirectory, TransferOperation::Copy};
@@ -76,6 +78,10 @@ bool runCase(bool occupied)
         return false;
     }
     return finished && failures.size() == 1
+        && reportedErrors.size() == 1
+        && reportedErrors.constFirst().contains(QStringLiteral("Source: ") + source)
+        && reportedErrors.constFirst().contains(QStringLiteral("Destination: ") + destination)
+        && failures.constFirst().error == reportedErrors.constFirst()
         && failures.constFirst().nativeCode == 5
         && failures.constFirst().destinationOccupiedAtFailure == occupied
         && isElevationEligibleCopy(request, failures) == !occupied;
