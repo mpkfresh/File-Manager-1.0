@@ -342,7 +342,7 @@ jobs:
           if ($mismatch) { throw 'Hosted Windows SDK shader bytes differ from the pinned V1 inputs.' }
 
       - name: Prepare pinned build-only Vulkan SDK
-        if: ${{ inputs.package_mode == 'v1_checks_only' || inputs.package_mode == 'preview_check_and_upload_1_day' }}
+        if: ${{ inputs.package_mode == 'preview_check_and_upload_1_day' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -411,7 +411,7 @@ jobs:
           Write-Output "Vulkan import library SHA-256 $libraryHash"
 
       - name: Rebuild the reviewed seven-file media candidate on the hosted runner
-        if: ${{ inputs.package_mode == 'v1_checks_only' || inputs.package_mode == 'preview_check_and_upload_1_day' }}
+        if: ${{ inputs.package_mode == 'preview_check_and_upload_1_day' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $toolRoot = Join-Path $env:RUNNER_TEMP 'fm-media-tools'
@@ -460,6 +460,30 @@ jobs:
           "FILE_MANAGER_MEDIA_RESULT=$(Join-Path $mediaRoot 'reports/media-build-result.json')" |
             Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Output 'Seven media candidate files built and hash-recorded on GitHub-hosted Windows; no package or artifact uploaded.'
+
+      - name: Stage the seven exact fixed-input media files for V1 review
+        if: ${{ inputs.package_mode == 'v1_checks_only' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inputRoot = Join-Path $env:RUNNER_TEMP 'fm-fixed-media-input'
+          & ./tools/Stage-ReviewedFixedMediaInputs.ps1 `
+            -ArchivePath 'packaging/fixed-seven-media-review.zip' `
+            -SourceArchivePath 'packaging/fixed-media-source-review.zip' `
+            -ReviewManifestPath 'packaging/fixed-media-review-input.json' `
+            -OutputRoot $inputRoot | Out-Null
+          $resultPath = Join-Path $inputRoot 'reports/media-input-result.json'
+          $result = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json
+          if ($result.schema -cne 'file-manager-reviewed-fixed-media-input-v1' -or
+              $result.status -cne 'review-only-fixed-input' -or
+              $result.releaseApproved -ne $false -or
+              @($result.mediaFiles.PSObject.Properties).Count -ne 7) {
+            throw 'The exact fixed media stage did not remain review-only.'
+          }
+          "FILE_MANAGER_MEDIA_STAGE=$(Join-Path $inputRoot 'seven-media-stage')" |
+            Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
+          "FILE_MANAGER_MEDIA_RESULT=$resultPath" |
+            Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Output 'Seven exact fixed-input DLLs staged for review; no package or artifact uploaded.'
 
       - name: Stage the seven exact V53 approved media inputs
         if: ${{ inputs.package_mode == 'final_check_no_upload' || inputs.package_mode == 'final_check_and_upload_1_day' }}
@@ -714,8 +738,8 @@ jobs:
           }
           Write-Output "Qt deployment tool SHA-256 $toolHash"
 
-      - name: Stage the pinned Qt compressed-video fixture for retained media
-        if: ${{ inputs.package_mode == 'final_check_no_upload' || inputs.package_mode == 'final_check_and_upload_1_day' }}
+      - name: Stage the pinned Qt compressed-video fixture for reviewed media
+        if: ${{ inputs.package_mode == 'v1_checks_only' || inputs.package_mode == 'final_check_no_upload' || inputs.package_mode == 'final_check_and_upload_1_day' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $fixture = Join-Path $env:RUNNER_TEMP 'filemanager-qt-compressed-fixture.mp4'
@@ -740,6 +764,14 @@ jobs:
                 $media.status -cne 'approved-retained-input' -or
                 $media.packagingInputApproved -ne $true) {
               throw 'Final V1 requires the seven retained approved V53 media inputs.'
+            }
+          } elseif ('${{ inputs.package_mode }}' -ceq 'v1_checks_only') {
+            if ($media.schema -cne 'file-manager-reviewed-fixed-media-input-v1' -or
+                $media.status -cne 'review-only-fixed-input' -or
+                $media.releaseApproved -ne $false -or
+                $media.inputArchiveSha256 -ine
+                  'A6DFCB256E59C378C1C7A6E216A72F5F5B904B795BB1C67EAB6209FC2CCE5FD6') {
+              throw 'V1 requires the seven exact fixed-input review bytes.'
             }
           } elseif ($media.status -cne 'built-unreviewed' -or
                     $media.releaseApproved -ne $false) {
@@ -793,6 +825,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Core or transfer retry check failed on the reviewed-media runtime.' }
           foreach ($case in @(
             @{ name='FileManagerVisualTests'; argument='--invariants-only' },
+            @{ name='FileManagerWorkspaceTests'; argument='--archive-security-only' },
             @{ name='FileManagerWorkspaceTests'; argument='--cloud-preview-only' },
             @{ name='FileManagerWorkspaceTests'; argument='--ffmpeg-candidate-only' },
             @{ name='FileManagerWorkspaceTests'; argument='--ffmpeg-video-only' }
@@ -822,8 +855,7 @@ jobs:
             }
             Write-Output "$label passed; raw stdout/stderr stay on the runner."
           }
-          $mp4 = if ('${{ inputs.package_mode }}' -cin @('final_check_no_upload',
-              'final_check_and_upload_1_day')) {
+          $mp4 = if ('${{ inputs.package_mode }}' -cne 'preview_check_and_upload_1_day') {
             Join-Path $env:RUNNER_TEMP 'filemanager-qt-compressed-fixture.mp4'
           } else {
             Join-Path $env:RUNNER_TEMP 'fm-media-build/sources/qt/qtmultimedia-everywhere-src-6.11.2/tests/auto/integration/qmediaplayerbackend/testdata/3colors_with_sound_1s.mp4'

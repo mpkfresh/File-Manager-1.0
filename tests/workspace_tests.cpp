@@ -1253,6 +1253,48 @@ bool runOperationJournalRecoveryTests()
     return passed;
 }
 
+bool runArchiveSecurityInputTests()
+{
+    QTemporaryDir fixture;
+    if (!expect(fixture.isValid(), "The archive security fixture should open."))
+        return false;
+    const QDir root(fixture.path());
+    bool passed = true;
+
+    const QByteArray utf8EntryName = "folder/\xE6\x9C\xAC.txt";
+    const QString utf8Zip = root.filePath("utf8-name.zip");
+    passed &= expect(writeStoredZip(utf8Zip, {{utf8EntryName, "utf8 contents"}}, false, true),
+        "The UTF-8 ZIP name fixture should be created.");
+    const QString utf8Destination = root.filePath("utf8-name-output");
+    passed &= expect(QDir().mkdir(utf8Destination),
+        "The UTF-8 ZIP extraction destination should be created.");
+    const auto utf8Extraction = filemanager::files::extractZipSafely(utf8Zip, utf8Destination);
+    QFile utf8Extracted(QDir(utf8Destination).filePath(QString::fromUtf8(utf8EntryName)));
+    const bool utf8Opened = utf8Extracted.open(QIODevice::ReadOnly);
+    passed &= expect(utf8Extraction.success && utf8Opened
+            && utf8Extracted.readAll() == "utf8 contents",
+        "Extraction should preserve a ZIP entry explicitly marked with a UTF-8 name.");
+
+    const QString traversalZip = root.filePath("traversal.zip");
+    passed &= expect(writeStoredZip(traversalZip, {{"../escape.txt", "blocked"}}),
+        "The traversal ZIP fixture should be created.");
+    const QString traversalDestination = root.filePath("traversal-output");
+    passed &= expect(QDir().mkdir(traversalDestination)
+            && !filemanager::files::extractZipSafely(traversalZip, traversalDestination).success
+            && !QFileInfo::exists(root.filePath("escape.txt")),
+        "Extraction should reject traversal before writing outside the destination.");
+
+    const QString symlinkZip = root.filePath("unix-symlink.zip");
+    passed &= expect(writeStoredZip(symlinkZip, {{"link", "../outside"}}, true),
+        "The Unix symlink ZIP fixture should be created.");
+    const QString symlinkDestination = root.filePath("unix-symlink-output");
+    passed &= expect(QDir().mkdir(symlinkDestination)
+            && !filemanager::files::extractZipSafely(symlinkZip, symlinkDestination).success
+            && QDir(symlinkDestination).isEmpty(),
+        "Extraction should reject a ZIP entry marked as a Unix symlink.");
+    return passed;
+}
+
 int main(int argc, char* argv[])
 {
     const bool traceConflictStartup = argc == 2
@@ -1382,6 +1424,8 @@ int main(int argc, char* argv[])
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsStore.path());
     QSettings().clear();
+    if (arguments == QStringList{arguments.constFirst(), "--archive-security-only"})
+        return runArchiveSecurityInputTests() ? 0 : 1;
     if (arguments == QStringList{arguments.constFirst(), "--aqs-toggle-only"}) {
         if (!isolatedHome.isValid())
             return 1;
@@ -2073,19 +2117,7 @@ int main(int argc, char* argv[])
         std::fprintf(stderr, "Safe output exists=%d bytes=%s\n", QFileInfo::exists(extracted.fileName()), extractedBytes.constData());
     passed &= expect(safeExtraction.success && extractedOpened && extractedBytes == "safe contents",
         "Bounded extraction should stream a valid ZIP entry to its destination.");
-    const QByteArray utf8EntryName = "folder/\xE6\x9C\xAC.txt";
-    const QString utf8Zip = archiveRoot.filePath("utf8-name.zip");
-    passed &= expect(writeStoredZip(utf8Zip, {{utf8EntryName, "utf8 contents"}}, false, true),
-        "The UTF-8 ZIP name fixture should be created.");
-    const QString utf8Destination = archiveRoot.filePath("utf8-name-output");
-    passed &= expect(QDir().mkdir(utf8Destination),
-        "The UTF-8 ZIP extraction destination should be created.");
-    const auto utf8Extraction = filemanager::files::extractZipSafely(utf8Zip, utf8Destination);
-    QFile utf8Extracted(QDir(utf8Destination).filePath(QString::fromUtf8(utf8EntryName)));
-    const bool utf8Opened = utf8Extracted.open(QIODevice::ReadOnly);
-    passed &= expect(utf8Extraction.success && utf8Opened
-            && utf8Extracted.readAll() == "utf8 contents",
-        "Extraction should preserve a ZIP entry explicitly marked with a UTF-8 name.");
+    passed &= runArchiveSecurityInputTests();
     const auto safeArchivePreview = filemanager::preview::PreviewService{}.load(safeZip);
     passed &= expect(safeArchivePreview.kind == filemanager::preview::PreviewKind::Text
             && safeArchivePreview.text.contains("folder/readme.txt")
@@ -2234,24 +2266,6 @@ int main(int argc, char* argv[])
     passed &= expect(filemanager::preview::PreviewService{}.load(oversizedZip).kind
             == filemanager::preview::PreviewKind::Error,
         "The inspector should reject a ZIP above its source-byte ceiling before parsing.");
-
-    const QString traversalZip = archiveRoot.filePath("traversal.zip");
-    passed &= expect(writeStoredZip(traversalZip, {{"../escape.txt", "blocked"}}),
-        "The traversal ZIP fixture should be created.");
-    const QString traversalDestination = archiveRoot.filePath("traversal-output");
-    passed &= expect(QDir().mkdir(traversalDestination)
-            && !filemanager::files::extractZipSafely(traversalZip, traversalDestination).success
-            && !QFileInfo::exists(archiveRoot.filePath("escape.txt")),
-        "Extraction should reject traversal before writing outside the destination.");
-
-    const QString symlinkZip = archiveRoot.filePath("unix-symlink.zip");
-    passed &= expect(writeStoredZip(symlinkZip, {{"link", "../outside"}}, true),
-        "The Unix symlink ZIP fixture should be created.");
-    const QString symlinkDestination = archiveRoot.filePath("unix-symlink-output");
-    passed &= expect(QDir().mkdir(symlinkDestination)
-            && !filemanager::files::extractZipSafely(symlinkZip, symlinkDestination).success
-            && QDir(symlinkDestination).isEmpty(),
-        "Extraction should reject a ZIP entry marked as a Unix symlink.");
 
     const QString collisionZip = archiveRoot.filePath("collision.zip");
     passed &= expect(writeStoredZip(collisionZip, {{"Report.txt", "one"}, {"report.TXT", "two"}}),
