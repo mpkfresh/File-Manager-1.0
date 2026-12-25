@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 $textRoot = [IO.Path]::GetFullPath($TextDirectory).TrimEnd('\')
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 $report = "$output.assembly.json"
-$checksumListHash = '5123D85407AD0E077A627945E22F220F4D2778DEE1459C610ECB736BA7F66D13'
+$checksumListHash = '8CE63A4CD85B359D55EB0BF3C02F24BD8268A201DF33DD5C88FB3630394AB36C'
 $textFiles = @(
     'checksums.sha256', 'README.md', 'THIRD_PARTY_NOTICES.md',
     'build/media-source-and-relink.md',
@@ -24,7 +24,8 @@ $textFiles = @(
     'licenses/Qt-ThirdParty-Attributions.txt',
     'licenses/Signalsmith-MIT.txt',
     'patches/qt-ffmpeg-attribution.patch',
-    'patches/zconf.h.patch'
+    'patches/zconf.h.patch',
+    'patches/ffmpeg-hls-cve-2026-107695.patch'
 )
 $archives = @(
     [pscustomobject]@{
@@ -95,8 +96,8 @@ foreach ($line in Get-Content -LiteralPath (Join-Path $textRoot 'checksums.sha25
     if ($checksums.Contains($Matches[2])) { throw 'Duplicate media companion path.' }
     $checksums[$Matches[2]] = $Matches[1]
 }
-if ($checksums.Count -ne 11) {
-    throw 'The media companion must contain exactly eleven listed files.'
+if ($checksums.Count -ne 12) {
+    throw 'The media companion must contain exactly twelve listed files.'
 }
 $textItems = @(Get-ChildItem -LiteralPath $textRoot -Recurse -Force)
 if (@($textItems | Where-Object {

@@ -5,6 +5,9 @@ name: Reviewed Windows release build
 # signs or creates a release. The final unsigned package can be checked
 # without uploading it; either optional artifact upload has a fixed file list.
 # One package-mode choice prevents contradictory checkbox combinations.
+# Fixed dependency inputs are under review. This draft permits V1 checks only;
+# package modes stay closed until the new seven-file provenance and package
+# guards are approved and bound to a clean-Windows runtime result.
 on:
   workflow_dispatch:
     inputs:
@@ -50,6 +53,9 @@ jobs:
               'final_check_no_upload', 'final_check_and_upload_1_day',
               'preview_check_and_upload_1_day')) {
             throw 'Choose an explicit package mode before running the workflow.'
+          }
+          if ($env:PACKAGE_MODE -cne 'v1_checks_only') {
+            throw 'Fixed dependency inputs are review-only; package modes are closed.'
           }
 
       - name: Fetch only the reviewed public commit

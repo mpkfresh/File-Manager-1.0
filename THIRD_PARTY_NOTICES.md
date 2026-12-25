@@ -278,9 +278,9 @@ The packaged Qt JPEG image plugin uses libjpeg-turbo 3.2.0. This software is
 based in part on the work of the Independent JPEG Group.
 Qt 6.11.2 attribution: https://doc.qt.io/qt-6.11/qtgui-attribution-libjpeg.html
 
-## minizip-ng 4.2.2
+## minizip-ng 4.2.2 source with upstream fixes
 
-The exact source revision is `7b2387161c542fa9f427352dcdef76097d0d692b`.
+The next build pins source revision `86dd3e2b5628125dc6a7d17287187c0732d1bc70`; the retained V276 package used `7b2387161c542fa9f427352dcdef76097d0d692b`. The upstream version macro remains 4.2.2.
 
 Condition of use and distribution are the same as zlib:
 

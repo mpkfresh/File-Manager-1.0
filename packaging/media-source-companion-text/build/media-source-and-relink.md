@@ -59,6 +59,17 @@ The companion preparation reproduced that hash by applying the exact line
 substitution in memory. The published patch command still needs a clean-host
 check.
 
+Before configuring FFmpeg, require the extracted `libavformat/hls.c` SHA-256
+`364C3CC83408955B3A772708748CA96C267DD926FB40E79BC7430F78DA1EC723`.
+From the copied `FFmpeg-n7.1.5` source root, apply
+`patches/ffmpeg-hls-cve-2026-107695.patch` with
+`git -c core.autocrlf=input -c core.eol=lf apply --check <patch-path>` and
+then the same command without `--check`. Require the patched `hls.c` SHA-256
+`4F1C3E6A5123B13EB9A443BADF20F240C872C356AA0D833F26282FDDE136E3AD`.
+This backports the upstream HLS malformed-playlist fix to the retained 7.1.5
+source. The resulting binaries require new tests, hashes and approval; the
+old seven-file media approval does not apply.
+
 Configure FFmpeg from an empty build directory with the following selected
 options, replacing the angle-bracket paths with local paths. The `--prefix`
 and `--extra-*` path syntax must suit the MSYS2/MSVC environment:

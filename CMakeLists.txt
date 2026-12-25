@@ -65,6 +65,7 @@ set(MZ_ZLIB_FLAVOR zlib CACHE STRING "Use the pinned zlib-compatible target" FOR
 set(MZ_BZIP2 OFF CACHE BOOL "Disable unused BZIP2 support" FORCE)
 set(MZ_LZMA OFF CACHE BOOL "Disable unused LZMA support" FORCE)
 set(MZ_PPMD OFF CACHE BOOL "Disable unused PPMD support" FORCE)
+set(MZ_ICU OFF CACHE BOOL "Disable unused ICU encoding dependency" FORCE)
 set(MZ_ZSTD OFF CACHE BOOL "Disable unused Zstandard support" FORCE)
 set(MZ_FETCH_LIBS OFF CACHE BOOL "Never fetch unpinned transitive dependencies" FORCE)
 set(MZ_PKCRYPT OFF CACHE BOOL "Disable archive encryption" FORCE)
@@ -74,7 +75,7 @@ set(MZ_DECOMPRESS_ONLY ON CACHE BOOL "Build read-only decompression support" FOR
 set(MZ_BUILD_TESTS OFF CACHE BOOL "Disable minizip-ng tools" FORCE)
 set(MZ_BUILD_UNIT_TESTS OFF CACHE BOOL "Disable minizip-ng unit tests" FORCE)
 set(SKIP_INSTALL_ALL ON CACHE BOOL "Do not install bundled dependency artifacts" FORCE)
-set(FILE_MANAGER_MINIZIP_NG_COMMIT 7b2387161c542fa9f427352dcdef76097d0d692b)
+set(FILE_MANAGER_MINIZIP_NG_COMMIT 86dd3e2b5628125dc6a7d17287187c0732d1bc70)
 FetchContent_Declare(minizip_ng
     GIT_REPOSITORY https://github.com/zlib-ng/minizip-ng.git
     GIT_TAG ${FILE_MANAGER_MINIZIP_NG_COMMIT}

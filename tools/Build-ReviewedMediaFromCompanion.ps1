@@ -34,7 +34,7 @@ $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath($OutputRoot).TrimEnd('\')
 $companion = [IO.Path]::GetFullPath($CompanionDirectory).TrimEnd('\')
 $extractor = Join-Path $PSScriptRoot 'Extract-PinnedMediaArchive.py'
-$checksumListHash = '5123D85407AD0E077A627945E22F220F4D2778DEE1459C610ECB736BA7F66D13'
+$checksumListHash = '8CE63A4CD85B359D55EB0BF3C02F24BD8268A201DF33DD5C88FB3630394AB36C'
 $archiveHashes = [ordered]@{
     'source/ffmpeg-n7.1.5.tar.gz' = 'E3963A50831C985933E1A625ED566EC4C7ADB5C012C34FA9F84438E1D61BDACC'
     'source/qtmultimedia-everywhere-src-6.11.2.tar.xz' = '967B5E02EC6B793CDB360622CD6E703132836AF983208D678DAE4B50F109CD9F'
@@ -55,6 +55,7 @@ $sourceFiles = @(
     'licenses/Signalsmith-MIT.txt',
     'patches/qt-ffmpeg-attribution.patch',
     'patches/zconf.h.patch',
+    'patches/ffmpeg-hls-cve-2026-107695.patch',
     'README.md',
     'source/ffmpeg-n7.1.5.tar.gz',
     'source/qtmultimedia-everywhere-src-6.11.2.tar.xz',
@@ -320,6 +321,16 @@ Assert-Hash (Join-Path $interop 'zconf.h') `
     '132778E37C0B74BFE9F0A4B254FD8675E26543B2C1B69DD4A54FA4318745BAC3'
 
 $ffmpegSource = Join-Path $root 'sources/ffmpeg/FFmpeg-n7.1.5'
+Assert-Hash (Join-Path $ffmpegSource 'libavformat/hls.c') `
+    '364C3CC83408955B3A772708748CA96C267DD926FB40E79BC7430F78DA1EC723'
+& $GitExe -C $ffmpegSource -c core.autocrlf=input -c core.eol=lf apply `
+    --check (Join-Path $companion 'patches/ffmpeg-hls-cve-2026-107695.patch')
+if ($LASTEXITCODE -ne 0) { throw 'The reviewed FFmpeg HLS patch does not apply.' }
+& $GitExe -C $ffmpegSource -c core.autocrlf=input -c core.eol=lf apply `
+    (Join-Path $companion 'patches/ffmpeg-hls-cve-2026-107695.patch')
+if ($LASTEXITCODE -ne 0) { throw 'The reviewed FFmpeg HLS patch failed.' }
+Assert-Hash (Join-Path $ffmpegSource 'libavformat/hls.c') `
+    '4F1C3E6A5123B13EB9A443BADF20F240C872C356AA0D833F26282FDDE136E3AD'
 $ffmpegBuild = Join-Path $root 'ffmpeg-build'
 $ffmpegOut = Join-Path $root 'ffmpeg-output'
 $ffmpegSh = Join-Path $root 'build-ffmpeg.sh'
@@ -458,6 +469,9 @@ $result = [ordered]@{
     buildRecipeSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
     sourceCompanionSha256 = $checksumListHash
     ffmpegSourceSha256 = $archiveHashes['source/ffmpeg-n7.1.5.tar.gz']
+    ffmpegHlsPatchSha256 = $checksumEntries['patches/ffmpeg-hls-cve-2026-107695.patch']
+    ffmpegPatchedHlsSha256 = (Get-FileHash -LiteralPath `
+        (Join-Path $ffmpegSource 'libavformat/hls.c') -Algorithm SHA256).Hash
     qtMultimediaSourceSha256 = $archiveHashes['source/qtmultimedia-everywhere-src-6.11.2.tar.xz']
     vulkanSdkVersion = '1.4.357.0'
     vulkanHeaderSha256 = $VulkanHeaderSha256.ToUpperInvariant()

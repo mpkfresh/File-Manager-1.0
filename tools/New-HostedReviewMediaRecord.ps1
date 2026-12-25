@@ -75,8 +75,14 @@ if ($result.schema -cne 'file-manager-media-source-build-v1' -or
     throw 'Media build result is not an unapproved seven-file candidate.'
 }
 Assert-Pin $result.sourceCompanionSha256 `
-    '5123D85407AD0E077A627945E22F220F4D2778DEE1459C610ECB736BA7F66D13' `
+    '8CE63A4CD85B359D55EB0BF3C02F24BD8268A201DF33DD5C88FB3630394AB36C' `
     'source companion'
+Assert-Pin $result.ffmpegHlsPatchSha256 `
+    '86F6C5A61D395B28D5AF1D5CA8E85BF655D2AA3D9E39EF9B2F27F76A4D5DE02F' `
+    'FFmpeg HLS patch'
+Assert-Pin $result.ffmpegPatchedHlsSha256 `
+    '4F1C3E6A5123B13EB9A443BADF20F240C872C356AA0D833F26282FDDE136E3AD' `
+    'patched FFmpeg HLS source'
 Assert-Pin $result.ffmpegSourceSha256 `
     'E3963A50831C985933E1A625ED566EC4C7ADB5C012C34FA9F84438E1D61BDACC' `
     'FFmpeg source'
@@ -121,6 +127,8 @@ $provenance = [ordered]@{
     ffmpegVersion = '7.1.5'
     qtMultimediaVersion = '6.11.2'
     ffmpegSourceArchiveSha256 = $result.ffmpegSourceSha256.ToUpperInvariant()
+    ffmpegHlsPatchSha256 = $result.ffmpegHlsPatchSha256.ToUpperInvariant()
+    ffmpegPatchedHlsSha256 = $result.ffmpegPatchedHlsSha256.ToUpperInvariant()
     ffmpegBuildRecordSha256 = $buildRecordHash
     qtMultimediaSourceArchiveSha256 = $result.qtMultimediaSourceSha256.ToUpperInvariant()
     qtMultimediaBuildRecordSha256 = $buildRecordHash
@@ -137,6 +145,8 @@ $manifest = [ordered]@{
     version = '7.1.5'
     sourceCommit = $ExpectedSourceCommit.ToLowerInvariant()
     sourceArchiveSha256 = $result.ffmpegSourceSha256.ToUpperInvariant()
+    ffmpegHlsPatchSha256 = $result.ffmpegHlsPatchSha256.ToUpperInvariant()
+    ffmpegPatchedHlsSha256 = $result.ffmpegPatchedHlsSha256.ToUpperInvariant()
     buildRecordSha256 = $buildRecordHash
     qtMediaPluginSha256 = $media['multimedia/ffmpegmediaplugin.dll']
     qtMultimediaModuleSha256 = $media['Qt6Multimedia.dll']

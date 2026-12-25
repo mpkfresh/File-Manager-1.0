@@ -501,7 +501,8 @@ quint32 zipCrc32(const QByteArray& bytes)
 }
 
 bool writeStoredZip(const QString& path,
-    const QList<QPair<QByteArray, QByteArray>>& entries)
+    const QList<QPair<QByteArray, QByteArray>>& entries,
+    bool unixSymlink = false, bool utf8Names = false)
 {
     struct CentralEntry { QByteArray name; quint32 crc; quint32 size; quint32 offset; };
     QList<CentralEntry> centralEntries;
@@ -511,7 +512,7 @@ bool writeStoredZip(const QString& path,
         const quint32 crc = zipCrc32(contents);
         appendLittleEndian32(archive, 0x04034b50);
         appendLittleEndian16(archive, 20);
-        appendLittleEndian16(archive, 0);
+        appendLittleEndian16(archive, utf8Names ? 0x0800 : 0);
         appendLittleEndian16(archive, 0);
         appendLittleEndian16(archive, 0);
         appendLittleEndian16(archive, 0);
@@ -527,9 +528,9 @@ bool writeStoredZip(const QString& path,
     const quint32 centralOffset = static_cast<quint32>(archive.size());
     for (const CentralEntry& entry : centralEntries) {
         appendLittleEndian32(archive, 0x02014b50);
+        appendLittleEndian16(archive, unixSymlink ? 0x0314 : 20);
         appendLittleEndian16(archive, 20);
-        appendLittleEndian16(archive, 20);
-        appendLittleEndian16(archive, 0);
+        appendLittleEndian16(archive, utf8Names ? 0x0800 : 0);
         appendLittleEndian16(archive, 0);
         appendLittleEndian16(archive, 0);
         appendLittleEndian16(archive, 0);
@@ -541,7 +542,7 @@ bool writeStoredZip(const QString& path,
         appendLittleEndian16(archive, 0);
         appendLittleEndian16(archive, 0);
         appendLittleEndian16(archive, 0);
-        appendLittleEndian32(archive, 0);
+        appendLittleEndian32(archive, unixSymlink ? (quint32{0120777} << 16) : 0);
         appendLittleEndian32(archive, entry.offset);
         archive.append(entry.name);
     }
@@ -709,12 +710,38 @@ bool runFfmpegCandidateTests()
     QJsonParseError malformedParseError;
     const auto malformedReply = QJsonDocument::fromJson(
         malformed.standardOutput, &malformedParseError).object();
-    return expect(malformed.success && malformed.sandboxed && malformed.jobRestricted
+    if (!expect(malformed.success && malformed.sandboxed && malformed.jobRestricted
             && malformedParseError.error == QJsonParseError::NoError
             && malformedReply.value(QStringLiteral("ffmpegPluginLoaded")).toBool()
             && malformedReply.value(QStringLiteral("ffmpegLibrariesLoaded")).toBool()
             && malformedReply.value(QStringLiteral("durationMs")).toInteger() == 0,
-        "Malformed local media should receive a bounded empty FFmpeg reply in the restricted helper.");
+        "Malformed local media should receive a bounded empty FFmpeg reply in the restricted helper."))
+        return false;
+
+    // The FFmpeg HLS fix rejects a Master Playlist tag after a Media
+    // Playlist has begun. Keep the URI local and nonexistent; parsing the
+    // conflicting tags must finish within the restricted helper's bound.
+    const QString hlsPath = fixture.filePath("conflicting-playlist.m3u8");
+    QFile hlsFile(hlsPath);
+    const QByteArray hlsBytes = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+        "#EXTINF:4,\nsegment.ts\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=128000\nvariant.m3u8\n";
+    const bool hlsWritten = hlsFile.open(QIODevice::WriteOnly)
+        && hlsFile.write(hlsBytes) == hlsBytes.size();
+    hlsFile.close();
+    if (!expect(hlsWritten, "The synthetic conflicting HLS playlist should be written."))
+        return false;
+    const auto hls = filemanager::preview::runSandboxedPreviewHost(
+        hlsPath, QStringLiteral("media"), 9000, 1024 * 1024);
+    QJsonParseError hlsParseError;
+    const auto hlsReply = QJsonDocument::fromJson(
+        hls.standardOutput, &hlsParseError).object();
+    return expect(hls.success && hls.sandboxed && hls.jobRestricted
+            && hlsParseError.error == QJsonParseError::NoError
+            && hlsReply.value(QStringLiteral("ffmpegPluginLoaded")).toBool()
+            && hlsReply.value(QStringLiteral("ffmpegLibrariesLoaded")).toBool()
+            && hlsReply.value(QStringLiteral("durationMs")).toInteger() == 0,
+        "Conflicting HLS playlist tags should return a bounded empty reply from the patched backend.");
 #else
     return true;
 #endif
@@ -2046,6 +2073,19 @@ int main(int argc, char* argv[])
         std::fprintf(stderr, "Safe output exists=%d bytes=%s\n", QFileInfo::exists(extracted.fileName()), extractedBytes.constData());
     passed &= expect(safeExtraction.success && extractedOpened && extractedBytes == "safe contents",
         "Bounded extraction should stream a valid ZIP entry to its destination.");
+    const QByteArray utf8EntryName = "folder/\xE6\x9C\xAC.txt";
+    const QString utf8Zip = archiveRoot.filePath("utf8-name.zip");
+    passed &= expect(writeStoredZip(utf8Zip, {{utf8EntryName, "utf8 contents"}}, false, true),
+        "The UTF-8 ZIP name fixture should be created.");
+    const QString utf8Destination = archiveRoot.filePath("utf8-name-output");
+    passed &= expect(QDir().mkdir(utf8Destination),
+        "The UTF-8 ZIP extraction destination should be created.");
+    const auto utf8Extraction = filemanager::files::extractZipSafely(utf8Zip, utf8Destination);
+    QFile utf8Extracted(QDir(utf8Destination).filePath(QString::fromUtf8(utf8EntryName)));
+    const bool utf8Opened = utf8Extracted.open(QIODevice::ReadOnly);
+    passed &= expect(utf8Extraction.success && utf8Opened
+            && utf8Extracted.readAll() == "utf8 contents",
+        "Extraction should preserve a ZIP entry explicitly marked with a UTF-8 name.");
     const auto safeArchivePreview = filemanager::preview::PreviewService{}.load(safeZip);
     passed &= expect(safeArchivePreview.kind == filemanager::preview::PreviewKind::Text
             && safeArchivePreview.text.contains("folder/readme.txt")
@@ -2203,6 +2243,15 @@ int main(int argc, char* argv[])
             && !filemanager::files::extractZipSafely(traversalZip, traversalDestination).success
             && !QFileInfo::exists(archiveRoot.filePath("escape.txt")),
         "Extraction should reject traversal before writing outside the destination.");
+
+    const QString symlinkZip = archiveRoot.filePath("unix-symlink.zip");
+    passed &= expect(writeStoredZip(symlinkZip, {{"link", "../outside"}}, true),
+        "The Unix symlink ZIP fixture should be created.");
+    const QString symlinkDestination = archiveRoot.filePath("unix-symlink-output");
+    passed &= expect(QDir().mkdir(symlinkDestination)
+            && !filemanager::files::extractZipSafely(symlinkZip, symlinkDestination).success
+            && QDir(symlinkDestination).isEmpty(),
+        "Extraction should reject a ZIP entry marked as a Unix symlink.");
 
     const QString collisionZip = archiveRoot.filePath("collision.zip");
     passed &= expect(writeStoredZip(collisionZip, {{"Report.txt", "one"}, {"report.TXT", "two"}}),

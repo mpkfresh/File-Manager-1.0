@@ -134,7 +134,8 @@ ZipOperationResult extractZipSafely(const QString& archivePath, const QString& d
         }
         const bool directory = mz_zip_reader_entry_is_dir(reader) == MZ_OK;
         const bool encrypted = (info->flag & 1U) != 0 || info->aes_version != 0;
-        const bool link = info->linkname != nullptr && info->linkname[0] != '\0';
+        const bool link = (info->linkname != nullptr && info->linkname[0] != '\0')
+            || mz_zip_attrib_is_symlink(info->external_fa, info->version_madeby) == MZ_OK;
         if (encrypted || link || (!directory && info->compression_method != 0 && info->compression_method != 8) ||
             info->uncompressed_size < 0 || info->compressed_size < 0 ||
             info->uncompressed_size > ZipArchivePolicy::maximumEntryBytes) {

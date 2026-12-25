@@ -17,7 +17,7 @@ import sys
 
 PINNED_COMMITS = {
     "zlib_ng": "12731092979c6d07f42da27da673a9f6c7b13586",
-    "minizip_ng": "7b2387161c542fa9f427352dcdef76097d0d692b",
+    "minizip_ng": "86dd3e2b5628125dc6a7d17287187c0732d1bc70",
 }
 RECORD_KEYS = {
     "zlib_ng_source", "zlib_ng_commit",

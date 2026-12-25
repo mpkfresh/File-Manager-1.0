@@ -170,7 +170,7 @@ foreach(required_notice "Signalsmith Stretch" "DR Libs" "Two-Level Segregated Fi
     endif()
 endforeach()
 foreach(required_text "Qt" "6.11.2" "FFmpeg" "7.1.3" "minizip-ng"
-        "7b2387161c542fa9f427352dcdef76097d0d692b" "zlib-ng"
+        "86dd3e2b5628125dc6a7d17287187c0732d1bc70" "zlib-ng"
         "12731092979c6d07f42da27da673a9f6c7b13586")
     string(FIND "${dependency_inventory}${third_party_notices}" "${required_text}" position)
     if(position EQUAL -1)

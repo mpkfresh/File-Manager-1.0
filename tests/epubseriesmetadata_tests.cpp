@@ -55,6 +55,13 @@ int runEpubSeriesMetadataTests()
     const auto metadata = readEpubSeriesMetadata(valid);
     check(metadata.valid() && metadata.series == "Saga" && metadata.number == 1
             && metadata.title == "Arrival", "read explicit EPUB series, position and title");
+    const QString unicodePath = fixture.filePath(QString::fromUtf8("\xE6\x9C\xAC.epub"));
+    check(writeEpub(unicodePath, container, package(series)),
+        "write EPUB under a Unicode filename");
+    const auto unicodeMetadata = readEpubSeriesMetadata(unicodePath);
+    check(unicodeMetadata.valid() && unicodeMetadata.series == "Saga"
+            && unicodeMetadata.number == 1 && unicodeMetadata.title == "Arrival",
+        "read EPUB series metadata through a Unicode file path");
     std::atomic_bool cancelled{true};
     const auto stopped = readEpubSeriesMetadata(valid, &cancelled);
     check(!stopped.valid() && stopped.blocksFilenameFallback,
